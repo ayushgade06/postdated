@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 import { randomBytes } from "node:crypto";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { statfs } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCheck } from "./check.js";
 import { type Config, DEFAULT_CONFIG_FILE, loadConfig, type Target } from "./config.js";
+import { type CrewDeps, DEFAULT_TIMINGS, homeLabel, runShift, type ShiftOptions, STOP_FILE } from "./crew.js";
 import { formatChecks, realDeps, runDoctor } from "./doctor.js";
 import { type Ledger, openLedger } from "./ledger.js";
+import { attachEventLog } from "./nightlog.js";
+import { runNightly } from "./nightly.js";
 import { instantFromDay, type ProbeRequest, type ProbeResult, realSpawn, runProbe } from "./probe.js";
-import { prepareAll, type RunFn } from "./targets.js";
+import { openQueue } from "./queue.js";
+import { type PortState, probePort, startServer } from "./server.js";
+import { prepareAll, prepareTarget, type RunFn } from "./targets.js";
 
 const USAGE = `Usage: postdated <command> [options]
 
@@ -18,6 +25,13 @@ Commands:
                                run the tests at that instant (a YYYY-MM-DD day means
                                noon UTC, or give YYYY-MM-DDTHH:MM:SSZ). Exit 0 if all
                                pass, 3 if any target fails, 1 on void, timeout or error
+  shift --hours <h> [--days <d>] [--target <id>]... [--workers <n>] [--until-done] [--port <p>]
+                               sweep every day of the window, unattended; survives a
+                               hard kill (run it again to resume) and never repeats a
+                               finished probe
+  nightly --at <HH:MM> --hours <h> [same options as shift]
+                               stay on and run one shift every night at HH:MM (host time)
+  stop [--port <p>]            stop the running shift or nightly and wait until it is gone
   help                         show this text
 
 Options:
@@ -29,38 +43,144 @@ export interface Io {
   err: (text: string) => void;
 }
 
-/** What `prepare` and `check` touch in the outside world, so tests can pass stand-ins. */
+/** What the commands touch in the outside world, so tests can pass stand-ins. */
 export interface CommandDeps {
   probe: (req: ProbeRequest) => Promise<ProbeResult>;
   run: RunFn;
   now: () => number;
+  sleep: (ms: number) => Promise<void>;
   randomId: () => string;
   openLedger: (file: string) => Ledger;
+  probePort: (port: number) => Promise<PortState>;
+  writeFile: (path: string, text: string) => void;
+  /** The night's side effects; `home` is the install's container label. */
+  crew: (out: (line: string) => void, home: string) => CrewDeps;
 }
 
 export const realCommandDeps: CommandDeps = {
   probe: (req) => runProbe(req),
   run: (command, args, options) => realSpawn(command, args, options).done,
   now: () => Date.now(),
+  sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
   randomId: () => randomBytes(4).toString("hex"),
   openLedger,
+  probePort: (port) => probePort(port),
+  writeFile: (path, text) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  },
+  crew: (out, home) => realCrewDeps(realCommandDeps, out, home),
 };
 
-const OPTIONS = new Set(["--target", "--config", "--date"]);
-
-export function parseOptions(args: string[]): Record<string, string> {
-  const options: Record<string, string> = {};
-  for (let i = 0; i < args.length; i += 2) {
-    const name = args[i] as string;
-    const value = args[i + 1];
-    if (!OPTIONS.has(name)) throw new UsageError(`Unknown option: ${name}`);
-    if (value === undefined || value.startsWith("--")) throw new UsageError(`Missing value for ${name}`);
-    options[name.slice(2)] = value;
-  }
-  return options;
+export function realCrewDeps(c: CommandDeps, out: (line: string) => void, home: string): CrewDeps {
+  const probe = (req: ProbeRequest) => c.probe({ ...req, home });
+  return {
+    now: c.now,
+    sleep: c.sleep,
+    freeBytes: async (path) => {
+      const stats = await statfs(path);
+      return stats.bavail * stats.bsize;
+    },
+    probe,
+    prepare: (target, baseDir, ledger, log) =>
+      prepareTarget(target, baseDir, { run: c.run, probe, now: c.now, randomId: c.randomId, ledger, out: log }),
+    run: c.run,
+    randomId: c.randomId,
+    platform: process.platform,
+    procfs: {
+      pids: () =>
+        existsSync("/proc")
+          ? readdirSync("/proc")
+              .filter((n) => /^\d+$/.test(n))
+              .map(Number)
+          : [],
+      read: (path) => {
+        try {
+          return readFileSync(path, "latin1");
+        } catch {
+          return undefined;
+        }
+      },
+      killGroup: (pgid) => {
+        try {
+          process.kill(-pgid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      },
+    },
+    fileExists: existsSync,
+    removeFile: (path) => rmSync(path, { force: true }),
+    writeFile: c.writeFile,
+    onSignal: (handler) => {
+      process.on("SIGINT", handler);
+      process.on("SIGTERM", handler);
+      return () => {
+        process.off("SIGINT", handler);
+        process.off("SIGTERM", handler);
+      };
+    },
+    startServer,
+    openQueue,
+    out,
+    timings: DEFAULT_TIMINGS,
+  };
 }
 
 class UsageError extends Error {}
+
+interface ArgSpec {
+  values?: readonly string[];
+  multi?: readonly string[];
+  flags?: readonly string[];
+}
+
+export interface ParsedArgs {
+  values: Record<string, string>;
+  multi: Record<string, string[]>;
+  flags: Set<string>;
+}
+
+/** `--name value` pairs, repeatable `--name value`, and bare `--flag`s; anything else is a usage error. */
+export function parseArgs(args: string[], spec: ArgSpec): ParsedArgs {
+  const parsed: ParsedArgs = { values: {}, multi: {}, flags: new Set() };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    const name = arg.slice(2);
+    if (arg.startsWith("--") && spec.flags?.includes(name)) {
+      parsed.flags.add(name);
+      continue;
+    }
+    const single = spec.values?.includes(name);
+    const many = spec.multi?.includes(name);
+    if (!arg.startsWith("--") || (!single && !many)) throw new UsageError(`Unknown option: ${arg}`);
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) throw new UsageError(`Missing value for ${arg}`);
+    i++;
+    if (many) parsed.multi[name] = [...(parsed.multi[name] ?? []), value];
+    else parsed.values[name] = value;
+  }
+  return parsed;
+}
+
+export function parseOptions(args: string[]): Record<string, string> {
+  return parseArgs(args, { values: ["target", "config", "date"] }).values;
+}
+
+function numberOption(
+  values: Record<string, string>,
+  name: string,
+  check: (n: number) => boolean,
+  what: string,
+): number | undefined {
+  const text = values[name];
+  if (text === undefined) return undefined;
+  const n = Number(text);
+  if (!/^\d+(\.\d+)?$/.test(text) || !check(n)) throw new UsageError(`--${name} must be ${what}, got ${text}`);
+  return n;
+}
+
+const isInt = (lo: number, hi: number) => (n: number) => Number.isInteger(n) && n >= lo && n <= hi;
 
 function pickTargets(config: Config, id: string | undefined): Target[] {
   if (id === undefined) return config.targets;
@@ -70,31 +190,67 @@ function pickTargets(config: Config, id: string | undefined): Target[] {
   return [target];
 }
 
+function dataDirOf(config: Config, baseDir: string): string {
+  return resolve(baseDir, config.dataDir);
+}
+
 async function withLedger<T>(
   options: Record<string, string>,
   cwd: string,
   deps: CommandDeps,
   body: (config: Config, baseDir: string, ledger: Ledger) => Promise<T>,
+  manual?: string,
 ): Promise<T> {
   const { config, baseDir } = loadConfig(resolve(cwd, options.config ?? DEFAULT_CONFIG_FILE));
-  const ledger = deps.openLedger(join(resolve(baseDir, config.dataDir), "postdated.db"));
+  const ledger = deps.openLedger(join(dataDirOf(config, baseDir), "postdated.db"));
+  attachEventLog(ledger, dataDirOf(config, baseDir));
   try {
+    if (manual) ledger.addManual(manual, options);
     return await body(config, baseDir, ledger);
   } finally {
     ledger.close();
   }
 }
 
+/** Writes the `manual` event of a command that needs no ledger itself; a missing config is not an error here. */
+function recordManual(command: string, options: Record<string, unknown>, configFile: string, deps: CommandDeps): void {
+  try {
+    const { config, baseDir } = loadConfig(configFile);
+    const ledger = deps.openLedger(join(dataDirOf(config, baseDir), "postdated.db"));
+    attachEventLog(ledger, dataDirOf(config, baseDir));
+    try {
+      ledger.addManual(command, options);
+    } finally {
+      ledger.close();
+    }
+  } catch {
+    // no config here: nothing to attach the event to
+  }
+}
+
 async function commandPrepare(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
   const options = parseOptions(args);
   if (options.date) throw new UsageError("prepare takes no --date");
-  return withLedger(options, cwd, deps, async (config, baseDir, ledger) => {
-    const targets = pickTargets(config, options.target);
-    const outcomes = await prepareAll(targets, baseDir, { ...deps, ledger, out: (line) => io.out(`${line}\n`) });
-    const failed = outcomes.filter((o) => !o.ok).map((o) => o.id);
-    io.out(failed.length ? `not prepared: ${failed.join(", ")}\n` : `all ${outcomes.length} prepared\n`);
-    return failed.length ? 1 : 0;
-  });
+  return withLedger(
+    options,
+    cwd,
+    deps,
+    async (config, baseDir, ledger) => {
+      const targets = pickTargets(config, options.target);
+      const home = homeLabel(dataDirOf(config, baseDir));
+      const probe = (req: ProbeRequest) => deps.probe({ ...req, home });
+      const outcomes = await prepareAll(targets, baseDir, {
+        ...deps,
+        probe,
+        ledger,
+        out: (line) => io.out(`${line}\n`),
+      });
+      const failed = outcomes.filter((o) => !o.ok).map((o) => o.id);
+      io.out(failed.length ? `not prepared: ${failed.join(", ")}\n` : `all ${outcomes.length} prepared\n`);
+      return failed.length ? 1 : 0;
+    },
+    "prepare",
+  );
 }
 
 async function commandCheck(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
@@ -106,9 +262,117 @@ async function commandCheck(args: string[], io: Io, cwd: string, deps: CommandDe
   } catch (error) {
     throw new UsageError((error as Error).message);
   }
-  return withLedger(options, cwd, deps, (config, baseDir, ledger) =>
-    runCheck(pickTargets(config, options.target), baseDir, atUtc, { ...deps, ledger, out: io.out }),
+  return withLedger(
+    options,
+    cwd,
+    deps,
+    (config, baseDir, ledger) => {
+      const home = homeLabel(dataDirOf(config, baseDir));
+      const probe = (req: ProbeRequest) => deps.probe({ ...req, home });
+      return runCheck(pickTargets(config, options.target), baseDir, atUtc, { ...deps, probe, ledger, out: io.out });
+    },
+    "check",
   );
+}
+
+const SHIFT_SPEC = {
+  values: ["hours", "days", "workers", "port", "config"],
+  multi: ["target"],
+  flags: ["until-done"],
+} as const;
+
+function shiftOptionsOf(parsed: ParsedArgs): Omit<ShiftOptions, "manual"> {
+  const hours = numberOption(parsed.values, "hours", (n) => n > 0, "a positive number of hours");
+  if (hours === undefined) throw new UsageError("--hours is required");
+  return {
+    hours,
+    days: numberOption(parsed.values, "days", isInt(1, 10_000), "a whole number of days from 1"),
+    targets: parsed.multi.target,
+    workers: numberOption(parsed.values, "workers", isInt(1, 32), "a whole number from 1 to 32"),
+    port: numberOption(parsed.values, "port", isInt(1, 65_535), "a port number"),
+    untilDone: parsed.flags.has("until-done"),
+  };
+}
+
+function manualOptions(parsed: ParsedArgs): Record<string, unknown> {
+  return { ...parsed.values, ...parsed.multi, ...Object.fromEntries([...parsed.flags].map((f) => [f, true])) };
+}
+
+async function commandShift(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, SHIFT_SPEC);
+  const options = shiftOptionsOf(parsed);
+  return withLedger(parsed.values, cwd, deps, async (config, baseDir, ledger) => {
+    const crew = deps.crew((line) => io.out(`${line}\n`), homeLabel(dataDirOf(config, baseDir)));
+    const outcome = await runShift(
+      { config, baseDir, ledger },
+      { ...options, manual: { command: "shift", options: manualOptions(parsed) } },
+      crew,
+    );
+    return outcome.code;
+  });
+}
+
+async function commandNightly(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, { ...SHIFT_SPEC, values: [...SHIFT_SPEC.values, "at"] });
+  const at = parsed.values.at;
+  if (!at) throw new UsageError("nightly needs --at <HH:MM>");
+  const options = shiftOptionsOf(parsed);
+  return withLedger(
+    parsed.values,
+    cwd,
+    deps,
+    async (config, baseDir, ledger) => {
+      const crew = deps.crew((line) => io.out(`${line}\n`), homeLabel(dataDirOf(config, baseDir)));
+      return runNightly({ config, baseDir, ledger }, { ...options, at }, crew);
+    },
+    "nightly",
+  );
+}
+
+export const STOP_WAIT_MS = 120_000;
+
+async function commandStop(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, { values: ["port", "config"] });
+  const configFile = resolve(cwd, parsed.values.config ?? DEFAULT_CONFIG_FILE);
+  const { config, baseDir } = loadConfig(configFile);
+  const port = numberOption(parsed.values, "port", isInt(1, 65_535), "a port number") ?? config.port;
+  recordManual("stop", parsed.values, configFile, deps);
+  const found = await deps.probePort(port);
+  if (found.state === "free") {
+    io.out("No Postdated is running.\n");
+    return 0;
+  }
+  if (found.state === "other") {
+    io.err(`Port ${port} is used by another program, not a Postdated.\n`);
+    return 1;
+  }
+  deps.writeFile(join(dataDirOf(config, baseDir), STOP_FILE), new Date(deps.now()).toISOString());
+  io.out(`Asked shift ${found.health.shift ?? "(none)"} to stop; waiting\n`);
+  const deadline = deps.now() + STOP_WAIT_MS;
+  while (deps.now() < deadline) {
+    await deps.sleep(1_000);
+    if ((await deps.probePort(port)).state !== "postdated") {
+      io.out("Stopped.\n");
+      return 0;
+    }
+  }
+  io.err(`Still running after ${STOP_WAIT_MS / 1000} s.\n`);
+  return 1;
+}
+
+async function commandDoctor(args: string[], io: Io, cwd: string, deps: typeof realDeps, c: CommandDeps) {
+  const parsed = parseArgs(args, { values: ["config"] });
+  const configFile = resolve(cwd, parsed.values.config ?? DEFAULT_CONFIG_FILE);
+  let port: number | undefined;
+  try {
+    port = loadConfig(configFile).config.port;
+  } catch {
+    port = undefined;
+  }
+  recordManual("doctor", parsed.values, configFile, c);
+  const checks = await runDoctor(deps, cwd, port);
+  io.out(formatChecks(checks));
+  return checks.every((ch) => ch.ok) ? 0 : 1;
 }
 
 /** Runs one command and returns the exit code. */
@@ -121,13 +385,12 @@ export async function main(
 ): Promise<number> {
   const [command, ...rest] = argv;
   try {
-    if (command === "doctor") {
-      const checks = await runDoctor(deps, cwd);
-      io.out(formatChecks(checks));
-      return checks.every((c) => c.ok) ? 0 : 1;
-    }
+    if (command === "doctor") return await commandDoctor(rest, io, cwd, deps, commands);
     if (command === "prepare") return await commandPrepare(rest, io, cwd, commands);
     if (command === "check") return await commandCheck(rest, io, cwd, commands);
+    if (command === "shift") return await commandShift(rest, io, cwd, commands);
+    if (command === "nightly") return await commandNightly(rest, io, cwd, commands);
+    if (command === "stop") return await commandStop(rest, io, cwd, commands);
   } catch (error) {
     io.err(`${(error as Error).message}\n`);
     if (error instanceof UsageError) io.err(USAGE);
