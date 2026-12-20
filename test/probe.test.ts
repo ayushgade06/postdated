@@ -174,13 +174,14 @@ describe("scope", () => {
 
 describe("buildScript", () => {
   it("prints the clock first, runs the tests into the log, then the exit code, JUnit and tail", () => {
-    const script = buildScript({ command: "npm test", workdir: "/w", pdDir: "/tmp/pd" });
+    const script = buildScript({ command: "npm test", workdir: "/w" });
     expect(script.split("\n")).toEqual([
-      "mkdir -p '/tmp/pd'",
       'echo "PD_CLOCK $(date -u +%Y-%m-%dT%H:%M:%SZ)"',
+      'PD_DIR=$(mktemp -d) || { echo "PD_EXIT 127"; exit 0; }',
+      'export PD_JUNIT="$PD_DIR/junit.xml"',
       `cd '/w' || { echo "PD_EXIT 127"; exit 0; }`,
       "( npm test",
-      ") > '/tmp/pd/out.log' 2>&1",
+      ') > "$PD_DIR/out.log" 2>&1',
       "rc=$?",
       'echo "PD_EXIT $rc"',
       "echo PD_JUNIT_BEGIN",
@@ -188,9 +189,15 @@ describe("buildScript", () => {
       "echo",
       "echo PD_JUNIT_END",
       "echo PD_TAIL_BEGIN",
-      "tail -n 40 '/tmp/pd/out.log' 2>/dev/null",
+      'tail -n 40 "$PD_DIR/out.log" 2>/dev/null',
       "echo PD_TAIL_END",
     ]);
+  });
+
+  it("uses no fixed folder: the working folder comes from mktemp at run time", () => {
+    const script = buildScript({ command: "npm test", workdir: "/w" });
+    expect(script).not.toMatch(/\/tmp/);
+    expect(script).not.toContain("mkdir");
   });
 });
 
@@ -251,8 +258,6 @@ describe("dockerArgs", () => {
       "-e",
       "CI=1",
       "-e",
-      "PD_JUNIT=/tmp/pd/junit.xml",
-      "-e",
       `LD_PRELOAD=${DEBIAN_FAKETIME_LIB}`,
       "-e",
       "FAKETIME_DONT_FAKE_MONOTONIC=1",
@@ -264,6 +269,7 @@ describe("dockerArgs", () => {
       "echo hi",
     ]);
     expect(args.some((a) => a === "-v" || a === "--mount" || a === "--volume")).toBe(false);
+    expect(args.some((a) => a.startsWith("PD_JUNIT="))).toBe(false);
   });
 
   it("uses @ for a running clock and the target's zone", () => {
@@ -296,10 +302,11 @@ describe("processEnv", () => {
       nodeDir: "/opt/node/bin",
     });
     expect(Object.keys(env).sort()).toEqual(
-      ["CI", "FAKETIME", "FAKETIME_DONT_FAKE_MONOTONIC", "HOME", "LD_PRELOAD", "PATH", "PD_JUNIT", "TZ"].sort(),
+      ["CI", "FAKETIME", "FAKETIME_DONT_FAKE_MONOTONIC", "HOME", "LD_PRELOAD", "PATH", "TMPDIR", "TZ"].sort(),
     );
     expect(env.PATH).toBe("/opt/node/bin:/usr/local/bin:/usr/bin:/bin");
-    expect(env.PD_JUNIT).toBe("/tmp/x/junit.xml");
+    expect(env.TMPDIR).toBe("/tmp/x");
+    expect(env.PD_JUNIT).toBeUndefined();
   });
 });
 
@@ -460,14 +467,15 @@ describe("runProbe with the process runner", () => {
     expect(call.command).toBe("sh");
     expect(call.args[0]).toBe("-c");
     expect(call.args[1]).toContain("cd '/src/samples/gym-pass'");
-    expect(call.args[1]).toContain("mkdir -p '/tmp/pd-probe-x'");
+    expect(call.args[1]).toContain("PD_DIR=$(mktemp -d)");
     expect(call.options).toMatchObject({ cwd: "/src/samples/gym-pass", detached: true });
     expect(call.options?.env).toMatchObject({
       LD_PRELOAD: "/opt/ft.so",
       FAKETIME: "2027-03-14 09:30:00",
-      PD_JUNIT: "/tmp/pd-probe-x/junit.xml",
+      TMPDIR: "/tmp/pd-probe-x",
       HOME: "/tmp/pd-probe-x",
     });
+    expect(call.options?.env?.PD_JUNIT).toBeUndefined();
     expect(Object.values(call.options?.env ?? {})).not.toContain("do-not-leak");
     expect(removed).toEqual(["/tmp/pd-probe-x"]);
   });

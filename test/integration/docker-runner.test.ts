@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("docker runner (set PD_DOCKER_TESTS=1 to run)", () => 
     const b64 = Buffer.from(NET_TEST).toString("base64");
     const target: Target = {
       ...gym,
-      test: `echo ${b64} | base64 -d > /tmp/pd/net.test.mjs && node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT /tmp/pd/net.test.mjs`,
+      test: `echo ${b64} | base64 -d > "$PD_DIR/net.test.mjs" && node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT "$PD_DIR/net.test.mjs"`,
     };
     const at = currentSecond(Date.now());
     const result = await runProbe({

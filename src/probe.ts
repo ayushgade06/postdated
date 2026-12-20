@@ -11,7 +11,6 @@ import type { ProbePurpose, ProbeStatus } from "./ledger.js";
 /** Debian's libfaketime, installed into every image and on CI by `apt-get install faketime`. */
 export const DEBIAN_FAKETIME_LIB = "/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1";
 export const CONTAINER_WORKDIR = "/w";
-export const CONTAINER_PD_DIR = "/tmp/pd";
 /** How far the clock seen inside may be from the instant asked for. */
 export const CLOCK_TOLERANCE_MS = 30_000;
 export const MESSAGE_LIMIT = 500;
@@ -148,15 +147,19 @@ export function testCommand(target: Pick<Target, "test" | "testFiles">, scope?: 
 export interface ScriptInput {
   command: string;
   workdir: string;
-  pdDir: string;
 }
 
-/** The POSIX sh script run inside the container (or the process group). */
-export function buildScript({ command, workdir, pdDir }: ScriptInput): string {
-  const log = shellQuote(`${pdDir}/out.log`);
+/**
+ * The POSIX sh script run inside the container (or the process group). Its
+ * working folder comes from `mktemp -d` at run time: private (0700), with an
+ * unpredictable name, under `$TMPDIR` when set. `PD_JUNIT` points into it.
+ */
+export function buildScript({ command, workdir }: ScriptInput): string {
+  const log = `"$PD_DIR/out.log"`;
   return [
-    `mkdir -p ${shellQuote(pdDir)}`,
     `echo "PD_CLOCK $(date -u +%Y-%m-%dT%H:%M:%SZ)"`,
+    `PD_DIR=$(mktemp -d) || { echo "PD_EXIT 127"; exit 0; }`,
+    `export PD_JUNIT="$PD_DIR/junit.xml"`,
     `cd ${shellQuote(workdir)} || { echo "PD_EXIT 127"; exit 0; }`,
     `( ${command}\n) > ${log} 2>&1`,
     "rc=$?",
@@ -250,8 +253,6 @@ export function dockerArgs(i: DockerArgsInput): string[] {
     "-e",
     "CI=1",
     "-e",
-    `PD_JUNIT=${CONTAINER_PD_DIR}/junit.xml`,
-    "-e",
     `LD_PRELOAD=${DEBIAN_FAKETIME_LIB}`,
     "-e",
     "FAKETIME_DONT_FAKE_MONOTONIC=1",
@@ -280,14 +281,17 @@ export interface ProcessEnvInput {
   nodeDir: string;
 }
 
-/** Built from scratch: nothing from the host environment, so no secret reaches target code. */
+/**
+ * Built from scratch: nothing from the host environment, so no secret reaches target code.
+ * `TMPDIR` makes the script's `mktemp -d` land inside `pdDir`, which is removed afterwards.
+ */
 export function processEnv(i: ProcessEnvInput): Record<string, string> {
   return {
     PATH: `${i.nodeDir}:/usr/local/bin:/usr/bin:/bin`,
     HOME: i.pdDir,
     TZ: i.timeZone,
     CI: "1",
-    PD_JUNIT: `${i.pdDir}/junit.xml`,
+    TMPDIR: i.pdDir,
     LD_PRELOAD: i.lib,
     FAKETIME: faketimeValue(i.atUtc, i.clock),
     FAKETIME_DONT_FAKE_MONOTONIC: "1",
@@ -358,7 +362,7 @@ interface RunPlan {
 function planDocker(req: ProbeRequest, deps: ProbeDeps, command: string): RunPlan {
   if (!req.image) throw new ProbeError(`Target ${req.target.id} has no image: run postdated prepare first`);
   const name = containerName(req.shiftId, deps.randomId());
-  const script = buildScript({ command, workdir: CONTAINER_WORKDIR, pdDir: CONTAINER_PD_DIR });
+  const script = buildScript({ command, workdir: CONTAINER_WORKDIR });
   const args = dockerArgs({ ...req, image: req.image, name, script });
   return {
     command: "docker",
@@ -384,7 +388,7 @@ function planProcess(req: ProbeRequest, deps: ProbeDeps, command: string): RunPl
   const env = processEnv({ ...req, timeZone: req.target.timeZone, pdDir, lib, nodeDir: dirname(process.execPath) });
   return {
     command: "sh",
-    args: ["-c", buildScript({ command, workdir: req.workdir, pdDir })],
+    args: ["-c", buildScript({ command, workdir: req.workdir })],
     options: { cwd: req.workdir, env, detached: true },
     workdir: req.workdir,
     onTimeout: async (handle) => handle.kill(),
