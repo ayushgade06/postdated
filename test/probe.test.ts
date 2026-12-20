@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -27,6 +28,8 @@ import {
 } from "../src/probe.js";
 
 const AT = "2027-03-14T09:30:00Z";
+const shWorks = spawnSync("sh", ["-c", "echo ok"], { encoding: "utf8" }).stdout?.trim() === "ok";
+const HERO_FILE = "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts";
 
 function target(over: Record<string, unknown> = {}): Target {
   const config = parseConfig({
@@ -153,6 +156,34 @@ describe("scope", () => {
 
   it("accepts plain relative paths", () => {
     expect(() => validateScope(["test/a.test.js", "src/@x/b+c_d-e.spec.ts"])).not.toThrow();
+  });
+
+  it("accepts the brackets of Next.js route folders, and still rejects the rest", () => {
+    expect(() => validateScope([HERO_FILE, "src/app/(marketing)/page.test.tsx"])).not.toThrow();
+    for (const bad of [
+      "[id]/../x",
+      "/[id]/a.ts",
+      "-[id]",
+      "src/[id]/a b.ts",
+      "src/(a)|id.ts",
+      "src/{a}.ts",
+      "src/*.ts",
+    ]) {
+      expect(() => validateScope([bad]), bad).toThrow(ProbeError);
+    }
+  });
+
+  it("puts a bracketed path into the real script single-quoted, so the shell takes it literally", () => {
+    const t = target({ test: "printf '%s\\n' {files} > $PD_JUNIT" });
+    const command = testCommand(t, [HERO_FILE]);
+    expect(command).toBe(`printf '%s\\n' '${HERO_FILE}' > $PD_JUNIT`);
+    const script = buildScript({ command, workdir: "." });
+    expect(script).toContain(`'${HERO_FILE}'`);
+    if (!shWorks) return; // no working POSIX shell on this host; CI (Linux) runs the rest
+    const sh = spawnSync("sh", ["-c", script], { encoding: "utf8" });
+    const out = parseScriptOutput(sh.stdout);
+    expect(out.exitCode).toBe(0);
+    expect(out.junit).toBe(HERO_FILE);
   });
 
   it("quotes each entry into {files}, or uses testFiles when there is no scope", () => {

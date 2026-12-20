@@ -126,7 +126,8 @@ export function faketimeValue(atUtc: string, clock: Clock): string {
 
 // ---------------------------------------------------------------- scope
 
-const SCOPE_ENTRY = /^[A-Za-z0-9_./@+-]+$/;
+/** Next.js route folders such as `[id]` and `(group)` need brackets; each entry is single-quoted in the script. */
+const SCOPE_ENTRY = /^[A-Za-z0-9_./@+()[\]-]+$/;
 
 /** Scope entries come from target output: only plain relative paths pass. */
 export function validateScope(scope: readonly string[]): void {
