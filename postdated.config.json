@@ -1,0 +1,41 @@
+{
+  "dataDir": "runs",
+  "targets": [
+    {
+      "id": "gym-pass",
+      "origin": "local:samples/gym-pass",
+      "licence": "Apache-2.0",
+      "baseImage": "node:22-bookworm",
+      "install": "true",
+      "test": "node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
+      "testFiles": "test/*.test.js",
+      "memory": "1g"
+    },
+    {
+      "id": "harmonic-beacon",
+      "origin": "https://github.com/AlterMundi/harmonic-beacon-webapp.git",
+      "commit": "505788531203",
+      "licence": "Apache-2.0",
+      "baseImage": "node:22-bookworm",
+      "install": "npm ci && npx prisma generate",
+      "allowScripts": true,
+      "allowScriptsReason": "Prisma and native dependencies fetch their engines in install scripts; this runs only at image build.",
+      "test": "npx vitest run --reporter=junit --outputFile=$PD_JUNIT {files}",
+      "testFiles": "",
+      "cpus": 2,
+      "memory": "4g",
+      "timeoutSeconds": 600
+    },
+    {
+      "id": "project-room",
+      "origin": "https://github.com/Uuriko/project-room.git",
+      "commit": "1b0fd5551a00",
+      "licence": "Apache-2.0",
+      "baseImage": "node:24-bookworm",
+      "install": "npm ci --ignore-scripts",
+      "test": "node --test --test-force-exit --test-timeout=30000 --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
+      "testFiles": "tests/begin-scope-retry.test.js",
+      "timeoutSeconds": 300
+    }
+  ]
+}
