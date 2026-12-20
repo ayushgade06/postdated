@@ -16,12 +16,9 @@ describe("parseDay", () => {
     expect(parseDay("2028-02-29").toISOString()).toBe("2028-02-29T00:00:00.000Z");
   });
 
-  it.each(["2027-02-29", "2100-02-29", "2027-13-01", "2027-04-31", "2027-1-1", "tomorrow", ""])(
-    "rejects %j",
-    (day) => {
-      expect(() => parseDay(day)).toThrow(RangeError);
-    },
-  );
+  it.each(["2027-02-29", "2100-02-29", "2027-13-01", "2027-04-31", "2027-1-1", "tomorrow", ""])("rejects %j", (day) => {
+    expect(() => parseDay(day)).toThrow(RangeError);
+  });
 });
 
 describe("isLeapYear", () => {

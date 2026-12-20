@@ -27,7 +27,15 @@ function fakeDeps(over: Partial<DoctorDeps> & { results?: Record<string, RunResu
 }
 
 function capture() {
-  const io = { text: "", out: (t: string) => void (io.text += t), err: (t: string) => void (io.text += t) };
+  const io = {
+    text: "",
+    out: (t: string) => {
+      io.text += t;
+    },
+    err: (t: string) => {
+      io.text += t;
+    },
+  };
   return io;
 }
 
@@ -84,13 +92,7 @@ describe("runDoctor", () => {
       freeBytes: async () => MIN_FREE_BYTES - 1,
     });
     const checks = await runDoctor(deps, "/work");
-    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual([
-      "node",
-      "docker",
-      "tirion",
-      "SONAR_TOKEN",
-      "disk",
-    ]);
+    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["node", "docker", "tirion", "SONAR_TOKEN", "disk"]);
   });
 
   it("reports an unreadable disk", async () => {
