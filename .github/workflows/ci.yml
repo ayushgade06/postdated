@@ -21,6 +21,9 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Install libfaketime for the process-runner tests
+        run: sudo apt-get update && sudo apt-get install -y faketime
+
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
