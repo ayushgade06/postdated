@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="5" failures="1" errors="0" time="0.019067031">
+    <testsuite name="test/mixed.test.ts" timestamp="2026-12-20T16:30:13.818Z" hostname="fixture" tests="4" failures="1" errors="0" skipped="1" time="0.013275053">
+        <testcase classname="test/mixed.test.ts" name="math &gt; adds" time="0.001762614">
+        </testcase>
+        <testcase classname="test/mixed.test.ts" name="math &gt; compares dates" time="0.008866598">
+            <failure message="expected 2027 to be 2026 // Object.is equality" type="AssertionError">
+AssertionError: expected 2027 to be 2026 // Object.is equality
+
+- Expected
++ Received
+
+- 2026
++ 20

@@ -2,8 +2,6 @@ node_modules/
 coverage/
 dist/
 .env
-runs/*.db
-runs/*.db-wal
-runs/*.db-shm
+runs/
 .tirion/
 .agents/

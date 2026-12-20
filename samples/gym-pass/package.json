@@ -1,0 +1,11 @@
+{
+  "name": "gym-pass",
+  "version": "1.0.0",
+  "description": "A tiny gym-membership library with planted time bombs, used to test Postdated.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
