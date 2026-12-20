@@ -28,13 +28,13 @@ One line per notable step: date, what was done, notes.
 
 ## Tirion sessions (added by Claude Code, from Tirion's own result files)
 
-| Step | Tirion session | Time | Model | Tirion's usage estimate |
-|---|---|---|---|---|
-| M1 skeleton | `sess_aa8722d32d5ba6ca` | 12m 05s | claude-opus-5-5 | $1.45 |
-| M1 fix-up | `sess_97fcab9febaab031` | 2m 09s | claude-opus-5-5 | $0.37 |
-| M1 SonarQube S2871 fix | `sess_95f7e7edbf20e0c9` | – | claude-opus-5-5 | – |
-| M2 probe (stream dropped, then resumed) | `sess_6d81b6b4d3044207` | 5m 37s + 22m 19s | claude-opus-5-5 | $1.06 + $4.24 |
-| M2 SonarQube S5443 fix | `sess_2e643d7ec359b07c` | 4m 21s | claude-opus-5-5 | $0.63 |
-| M3 durable night | `sess_0ca7f0adc3196fb9` | 43m 38s | claude-opus-5-5 | $9.23 |
+| Step                                    | Tirion session          | Time             | Model           | Tirion's usage estimate |
+| --------------------------------------- | ----------------------- | ---------------- | --------------- | ----------------------- |
+| M1 skeleton                             | `sess_aa8722d32d5ba6ca` | 12m 05s          | claude-opus-5-5 | $1.45                   |
+| M1 fix-up                               | `sess_97fcab9febaab031` | 2m 09s           | claude-opus-5-5 | $0.37                   |
+| M1 SonarQube S2871 fix                  | `sess_95f7e7edbf20e0c9` | –                | claude-opus-5-5 | –                       |
+| M2 probe (stream dropped, then resumed) | `sess_6d81b6b4d3044207` | 5m 37s + 22m 19s | claude-opus-5-5 | $1.06 + $4.24           |
+| M2 SonarQube S5443 fix                  | `sess_2e643d7ec359b07c` | 4m 21s           | claude-opus-5-5 | $0.63                   |
+| M3 durable night                        | `sess_0ca7f0adc3196fb9` | 43m 38s          | claude-opus-5-5 | $9.23                   |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.
