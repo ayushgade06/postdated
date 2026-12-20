@@ -1,5 +1,6 @@
 {
   "dataDir": "runs",
+  "limits": { "hours": 10 },
   "targets": [
     {
       "id": "gym-pass",
@@ -9,7 +10,9 @@
       "install": "true",
       "test": "node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
       "testFiles": "test/*.test.js",
-      "memory": "1g"
+      "memory": "1g",
+      "mirrorRepo": "ayushgade06/pd-gym-pass",
+      "sonarKey": "ayushgade06_pd-gym-pass"
     },
     {
       "id": "harmonic-beacon",
@@ -24,7 +27,9 @@
       "testFiles": "",
       "cpus": 2,
       "memory": "4g",
-      "timeoutSeconds": 600
+      "timeoutSeconds": 600,
+      "mirrorRepo": "ayushgade06/pd-harmonic-beacon-webapp",
+      "sonarKey": "ayushgade06_pd-harmonic-beacon-webapp"
     },
     {
       "id": "project-room",
@@ -35,7 +40,9 @@
       "install": "npm ci --ignore-scripts",
       "test": "node --test --test-force-exit --test-timeout=30000 --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
       "testFiles": "tests/begin-scope-retry.test.js",
-      "timeoutSeconds": 300
+      "timeoutSeconds": 300,
+      "mirrorRepo": "ayushgade06/pd-project-room",
+      "sonarKey": "ayushgade06_pd-project-room"
     }
   ]
 }

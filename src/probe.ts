@@ -36,6 +36,12 @@ export interface ProbeRequest {
   shiftId: string;
   /** Absolute project dir on the host; required by the process runner. */
   workdir?: string;
+  /** `postdated.home` label: which install (data folder) owns the container. */
+  home?: string;
+  /** Aborting kills the probe; the result then has `aborted: true` and must not be recorded. */
+  signal?: AbortSignal;
+  /** Called with the process group id as soon as the process runner has started it. */
+  onProcessGroup?: (pgid: number) => void;
 }
 
 export interface ProbeFailure {
@@ -53,6 +59,8 @@ export interface ProbeResult {
   durationMs: number;
   containerId?: string;
   voidReason?: string;
+  /** Killed through `signal`: the verdict means nothing. */
+  aborted?: boolean;
   tail: string;
   startedAt: string;
   finishedAt: string;
@@ -76,6 +84,7 @@ export interface SpawnOutcome {
 
 export interface SpawnHandle {
   done: Promise<SpawnOutcome>;
+  pid?: number | undefined;
   kill(): void;
 }
 
@@ -217,6 +226,7 @@ export function parseScriptOutput(stdout: string): ScriptOutput {
 export interface DockerArgsInput {
   name: string;
   shiftId: string;
+  home?: string | undefined;
   target: Pick<Target, "user" | "cpus" | "memory" | "timeZone">;
   image: string;
   atUtc: string;
@@ -234,6 +244,7 @@ export function dockerArgs(i: DockerArgsInput): string[] {
     "postdated=1",
     "--label",
     `postdated.shift=${i.shiftId}`,
+    ...(i.home ? ["--label", `postdated.home=${i.home}`] : []),
     "--network",
     "none",
     "--user",
@@ -403,18 +414,30 @@ export async function runProbe(req: ProbeRequest, deps: ProbeDeps = realProbeDep
   const plan = req.target.runner === "process" ? planProcess(req, deps, command) : planDocker(req, deps, command);
   const start = deps.now();
   const handle = deps.spawn(plan.command, plan.args, plan.options);
+  if (plan.options.detached && handle.pid !== undefined) req.onProcessGroup?.(handle.pid);
   let timedOut = false;
+  let aborted = false;
   let killing: Promise<void> = Promise.resolve();
+  const kill = () => {
+    killing = plan.onTimeout(handle).catch(() => {});
+  };
   const timer = setTimeout(() => {
     timedOut = true;
-    killing = plan.onTimeout(handle).catch(() => {});
+    kill();
   }, req.target.timeoutSeconds * 1000);
+  const onAbort = () => {
+    aborted = true;
+    kill();
+  };
+  if (req.signal?.aborted) onAbort();
+  else req.signal?.addEventListener("abort", onAbort, { once: true });
   let outcome: SpawnOutcome;
   try {
     outcome = await handle.done;
     await killing;
   } finally {
     clearTimeout(timer);
+    req.signal?.removeEventListener("abort", onAbort);
     plan.cleanup();
   }
   const end = deps.now();
@@ -428,6 +451,7 @@ export async function runProbe(req: ProbeRequest, deps: ProbeDeps = realProbeDep
     clockSeen: output.clockSeen,
     durationMs: end - start,
     ...(plan.containerId ? { containerId: plan.containerId } : {}),
+    ...(aborted ? { aborted: true } : {}),
     tail: output.tail,
     startedAt: new Date(start).toISOString(),
     finishedAt: new Date(end).toISOString(),
@@ -465,6 +489,7 @@ export const realSpawn: SpawnFn = (command, args, options = {}) => {
   });
   return {
     done,
+    pid: child.pid,
     kill: () => {
       try {
         if (options.detached && child.pid) process.kill(-child.pid, "SIGKILL");

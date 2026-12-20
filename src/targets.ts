@@ -107,6 +107,8 @@ export interface PrepareOutcome {
   id: string;
   ok: boolean;
   reason?: string;
+  treeSha?: string;
+  image?: string;
 }
 
 /** Builds (or reuses) the image, runs the placebo probes and saves the target row. */
@@ -175,7 +177,7 @@ export async function prepareTarget(target: Target, baseDir: string, deps: Prepa
       ? `, ${excluded.size} tests excluded (fail with the clock tool on: not a time problem)`
       : "";
     deps.out(`${target.id}: prepared, ${PLACEBO_RUNS} placebo runs, suite ${suiteMs} ms${note}`);
-    return { id: target.id, ok: true };
+    return { id: target.id, ok: true, treeSha, ...(image ? { image } : {}) };
   } catch (error) {
     return fail((error as Error).message);
   }

@@ -425,6 +425,14 @@ describe("runProbe with the docker runner", () => {
     expect(args.at(-1)).toContain("'test/a.test.js'");
     expect(args).toContain("postdated/gym-pass:abc123abc123");
     expect(JSON.stringify(calls)).not.toContain("do-not-leak");
+    expect(args).not.toContain("postdated.home=undefined");
+  });
+
+  it("labels the container with the install's home when given", async () => {
+    const { deps, calls } = fakeDeps({ code: 0, stdout: stdout(), stderr: "" });
+    await runProbe(request({ home: "ab12cd34" }), deps);
+    const args = calls[0]?.args ?? [];
+    expect(args[args.indexOf("postdated.home=ab12cd34") - 1]).toBe("--label");
   });
 
   it("kills the container by name on timeout", async () => {
@@ -488,6 +496,28 @@ describe("runProbe with the process runner", () => {
     expect(killed).toEqual(["sh"]);
     expect(removed).toHaveLength(1);
   }, 5_000);
+
+  it("names the process group as soon as it starts", async () => {
+    const { deps } = fakeDeps({ code: 0, stdout: stdout(), stderr: "" });
+    const spawn = deps.spawn;
+    const groups: number[] = [];
+    const withPid: ProbeDeps = { ...deps, spawn: (c, a, o) => ({ ...spawn(c, a, o), pid: 4242 }) };
+    await runProbe(proc({ onProcessGroup: (g) => groups.push(g) }), withPid);
+    expect(groups).toEqual([4242]);
+  });
+
+  it("kills the group when aborted and marks the result aborted", async () => {
+    const { deps, killed } = fakeDeps("hang");
+    const abort = new AbortController();
+    const running = runProbe(proc({ signal: abort.signal }), deps);
+    abort.abort();
+    const result = await running;
+    expect(result.aborted).toBe(true);
+    expect(killed).toEqual(["sh"]);
+    const pre = new AbortController();
+    pre.abort();
+    expect((await runProbe(proc({ signal: pre.signal }), fakeDeps("hang").deps)).aborted).toBe(true);
+  });
 
   it("fails clearly off Linux and without a workdir", async () => {
     const { deps } = fakeDeps({ code: 0, stdout: stdout(), stderr: "" }, { platform: "win32" });

@@ -40,7 +40,20 @@ describe("loadConfig", () => {
     const { config, baseDir } = loadConfig(repoConfig);
     expect(config.targets.map((t) => t.id)).toEqual(["gym-pass", "harmonic-beacon", "project-room"]);
     expect(config.dataDir).toBe("runs");
-    expect(config.limits).toEqual({ hours: 8, tirionRuns: 25, triesPerBomb: 3, maxChangedLines: 80, minFreeGb: 3 });
+    expect(config.limits).toEqual({
+      hours: 10,
+      tirionRuns: 25,
+      triesPerBomb: 3,
+      maxChangedLines: 80,
+      minFreeGb: 3,
+      workers: 2,
+    });
+    expect(config.port).toBe(2027);
+    expect(config.targets.map((t) => [t.mirrorRepo, t.sonarKey])).toEqual([
+      ["ayushgade06/pd-gym-pass", "ayushgade06_pd-gym-pass"],
+      ["ayushgade06/pd-harmonic-beacon-webapp", "ayushgade06_pd-harmonic-beacon-webapp"],
+      ["ayushgade06/pd-project-room", "ayushgade06_pd-project-room"],
+    ]);
     const gym = config.targets[0];
     expect(gym).toMatchObject({
       timeZone: "UTC",
