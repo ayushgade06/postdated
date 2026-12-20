@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { main } from "../src/cli.js";
+import {
+  checkNode,
+  checkSonarToken,
+  type DoctorDeps,
+  formatChecks,
+  MIN_FREE_BYTES,
+  type RunResult,
+  runDoctor,
+} from "../src/doctor.js";
+
+/** Stand-in for the outside world. Nothing here touches the real machine. */
+function fakeDeps(over: Partial<DoctorDeps> & { results?: Record<string, RunResult> } = {}): DoctorDeps {
+  const results: Record<string, RunResult> = {
+    docker: { ok: true, stdout: "29.1.0|/var/lib/docker\n" },
+    tirion: { ok: true, stdout: "tirion 0.5.0\n" },
+    ...over.results,
+  };
+  return {
+    nodeVersion: "v22.18.0",
+    env: { SONAR_TOKEN: "secret-value-123" },
+    run: async (command) => results[command] ?? { ok: false, stdout: "" },
+    freeBytes: async () => MIN_FREE_BYTES * 2,
+    ...over,
+  };
+}
+
+function capture() {
+  const io = { text: "", out: (t: string) => void (io.text += t), err: (t: string) => void (io.text += t) };
+  return io;
+}
+
+describe("checkNode", () => {
+  it.each([
+    ["v22.18.0", true],
+    ["v22.17.9", false],
+    ["v24.0.0", true],
+    ["v20.19.0", false],
+  ])("%s -> %s", (version, ok) => {
+    expect(checkNode(version).ok).toBe(ok);
+  });
+});
+
+describe("checkSonarToken", () => {
+  it("treats empty and blank tokens as missing", () => {
+    expect(checkSonarToken({}).ok).toBe(false);
+    expect(checkSonarToken({ SONAR_TOKEN: "  " }).ok).toBe(false);
+    expect(checkSonarToken({ SONAR_TOKEN: "x" }).ok).toBe(true);
+  });
+});
+
+describe("runDoctor", () => {
+  it("is ready when everything is present, and measures the docker drive", async () => {
+    const seen: string[] = [];
+    const deps = fakeDeps({
+      freeBytes: async (path) => {
+        seen.push(path);
+        return MIN_FREE_BYTES;
+      },
+    });
+    const checks = await runDoctor(deps, "/work");
+    expect(checks.map((c) => c.name)).toEqual(["node", "docker", "tirion", "SONAR_TOKEN", "disk"]);
+    expect(checks.every((c) => c.ok)).toBe(true);
+    expect(seen.at(-1)).toBe("/var/lib/docker");
+  });
+
+  it("falls back to the working directory when the docker root is not a host path", async () => {
+    const deps = fakeDeps({
+      freeBytes: async (path) => {
+        if (path === "/var/lib/docker") throw new Error("ENOENT");
+        return MIN_FREE_BYTES;
+      },
+    });
+    const disk = (await runDoctor(deps, "/work")).find((c) => c.name === "disk");
+    expect(disk?.detail).toContain("/work");
+  });
+
+  it("reports each missing piece", async () => {
+    const deps = fakeDeps({
+      nodeVersion: "v20.0.0",
+      env: {},
+      results: { docker: { ok: false, stdout: "" }, tirion: { ok: false, stdout: "" } },
+      freeBytes: async () => MIN_FREE_BYTES - 1,
+    });
+    const checks = await runDoctor(deps, "/work");
+    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual([
+      "node",
+      "docker",
+      "tirion",
+      "SONAR_TOKEN",
+      "disk",
+    ]);
+  });
+
+  it("reports an unreadable disk", async () => {
+    const deps = fakeDeps({
+      freeBytes: async () => {
+        throw new Error("EACCES");
+      },
+    });
+    const disk = (await runDoctor(deps, "/work")).find((c) => c.name === "disk");
+    expect(disk).toMatchObject({ ok: false, detail: "cannot read free space at /work" });
+  });
+});
+
+describe("postdated doctor", () => {
+  it("exits 0 when ready and never prints the token", async () => {
+    const io = capture();
+    expect(await main(["doctor"], io, fakeDeps(), "/work")).toBe(0);
+    expect(io.text).toContain("ready");
+    expect(io.text).not.toContain("secret-value-123");
+  });
+
+  it("exits 1 when not ready", async () => {
+    const io = capture();
+    expect(await main(["doctor"], io, fakeDeps({ env: {} }), "/work")).toBe(1);
+    expect(io.text).toMatch(/FAIL\s+SONAR_TOKEN/);
+    expect(io.text).toContain("not ready");
+  });
+});
+
+describe("cli", () => {
+  it("prints usage for help and for no command", async () => {
+    const io = capture();
+    expect(await main(["--help"], io)).toBe(0);
+    expect(io.text).toContain("doctor");
+    expect(await main([], capture())).toBe(1);
+  });
+
+  it("rejects unknown commands", async () => {
+    const io = capture();
+    expect(await main(["fly"], io)).toBe(1);
+    expect(io.text).toContain("Unknown command: fly");
+  });
+});
+
+describe("formatChecks", () => {
+  it("aligns names", () => {
+    const text = formatChecks([
+      { name: "a", ok: true, detail: "x" },
+      { name: "long", ok: false, detail: "y" },
+    ]);
+    expect(text).toBe("ok    a     x\nFAIL  long  y\nnot ready\n");
+  });
+});
