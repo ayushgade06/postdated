@@ -66,7 +66,8 @@ async function install(name: string): Promise<{ dir: string; config: string; db:
           baseImage: "node:22-bookworm",
           install: "true",
           runner: "process",
-          test: "node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
+          // One extra second per probe, so a kill always lands in the middle of the sweep.
+          test: "sleep 1; node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
           testFiles: "test/*.test.js",
           timeoutSeconds: 60,
         },
@@ -76,10 +77,15 @@ async function install(name: string): Promise<{ dir: string; config: string; db:
   return { dir, config, db: join(dir, "data", "postdated.db"), sample: join(dir, "sample") };
 }
 
-function start(
-  config: string,
-  cwd: string,
-): { child: ChildProcess; exit: Promise<number | null>; output: () => string } {
+interface Run {
+  child: ChildProcess;
+  exit: Promise<number | null>;
+  output: () => string;
+  /** Resolves when the output contains `text`. */
+  saw: (text: string) => Promise<void>;
+}
+
+function start(config: string, cwd: string): Run {
   const args = ["shift", "--hours", "1", "--days", String(DAYS), "--workers", "2", "--until-done", "--config", config];
   const child = spawn(process.execPath, [cli, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] });
   let text = "";
@@ -90,7 +96,15 @@ function start(
     text += d;
   });
   const exit = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
-  return { child, exit, output: () => text };
+  const saw = (needle: string) =>
+    new Promise<void>((done) => {
+      const check = () => {
+        if (text.includes(needle)) done();
+        else setTimeout(check, 50);
+      };
+      check();
+    });
+  return { child, exit, output: () => text, saw };
 }
 
 function groupAlive(pgid: number): boolean {
@@ -192,14 +206,16 @@ describe.skipIf(skipReason !== null)(`crash test ${skipReason ?? ""}`.trim(), ()
     const killedGroups: number[] = [];
     for (let i = 0; i < KILLS; i++) {
       const run = start(crash.config, crash.dir);
-      const at = 4_000 + Math.floor(random() * 6_000);
-      const finished = await Promise.race([run.exit.then(() => true), new Promise((d) => setTimeout(d, at, false))]);
+      const at = 200 + Math.floor(random() * 2_300);
+      // The moment is counted from the start of the sweep (the target is prepared).
+      const swept = run.saw("gym-pass prepared:").then(() => new Promise((d) => setTimeout(d, at, false)));
+      const finished = await Promise.race([run.exit.then(() => true), swept]);
       if (finished) throw new Error(`run ${i + 1} ended before its kill at ${at} ms:\n${run.output()}`);
       run.child.kill("SIGKILL");
       killedGroups.push(...killGroups(crash.db));
       await run.exit;
       kills++;
-      console.log(`kill ${kills} at ${at} ms`);
+      console.log(`kill ${kills} at ${at} ms into the sweep`);
     }
     const last = start(crash.config, crash.dir);
     expect(await last.exit, last.output()).toBe(0);
