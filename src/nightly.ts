@@ -65,7 +65,11 @@ export function localStamp(ms: number): string {
 }
 
 /** One trigger: asks Omega's schedule whether the night is due and queues a `night` job if so. */
-export async function triggerNightly(ledger: Ledger, queue: Shared["queue"] & {}, nowMs: number): Promise<number> {
+export async function triggerNightly(
+  ledger: Ledger,
+  queue: NonNullable<Shared["queue"]>,
+  nowMs: number,
+): Promise<number> {
   const lastRunAt = ledger.getScheduleLastRun(SCHEDULE_ID) as string;
   const receipt = await runDueOmegaDurableTaskSchedules({
     schedules: [{ scheduleId: SCHEDULE_ID, taskId: "shift", cadence: "daily", lastRunAt }],
