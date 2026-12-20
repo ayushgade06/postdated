@@ -65,6 +65,8 @@ export interface SpawnOptions {
   env?: Record<string, string>;
   /** Start a new process group so a timeout can kill the whole tree. */
   detached?: boolean;
+  /** Written to the child's stdin, which is then closed. */
+  input?: string;
 }
 
 export interface SpawnOutcome {
@@ -438,9 +440,13 @@ export const realSpawn: SpawnFn = (command, args, options = {}) => {
     env: options.env ?? process.env,
     detached: options.detached ?? false,
     shell: false,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     windowsHide: true,
   });
+  if (options.input !== undefined) {
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(options.input);
+  }
   let stdout = "";
   let stderr = "";
   child.stdout?.setEncoding("utf8").on("data", (d: string) => {
