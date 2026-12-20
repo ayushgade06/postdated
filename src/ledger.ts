@@ -283,7 +283,8 @@ export interface Ledger {
   filesOf(targetId: string, testIds: readonly string[]): Map<string, string>;
   /**
    * Every instant where a decided probe of the target and tree ran the given files (scope empty, or
-   * holding all of them), oldest first, with whether any of the tests failed there.
+   * holding all of them), oldest first, with whether any of the tests failed there. Bisect probes are left
+   * out: a bisect replayed after a crash must start from the same bounds, so it asks the same instants.
    */
   knownVerdicts(q: {
     targetId: string;
@@ -369,7 +370,7 @@ export function openLedger(file: string): Ledger {
   const verdicts = db.prepare(`
     SELECT p.at_utc AS atUtc, p.scope AS scope, EXISTS (
       SELECT 1 FROM failures f WHERE f.probe_id = p.id AND f.test_id IN (SELECT value FROM json_each(?))) AS fails
-    FROM probes p WHERE p.target_id = ? AND p.tree_sha = ? AND p.status IN ('pass', 'fail')
+    FROM probes p WHERE p.target_id = ? AND p.tree_sha = ? AND p.status IN ('pass', 'fail') AND p.purpose <> 'bisect'
     ORDER BY p.at_utc`);
   const lastPlacebo = db.prepare(
     "SELECT MAX(at_utc) AS at FROM probes WHERE target_id = ? AND purpose = 'placebo' AND status IN ('pass', 'fail')",

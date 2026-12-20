@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { AbortedStep, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
 import { DEFAULT_WINDOW_DAYS, riskyDays, sweepOrder, windowDays } from "./calendar.js";
 import { type Config, ConfigError, type Target } from "./config.js";
 import { type Ledger, type ProbeRow, probeKey, type ShiftRow } from "./ledger.js";
 import { count, type NightLog, openNightLog, plural, zoneName } from "./nightlog.js";
 import { instantFromDay, type ProbeRequest, type ProbeResult } from "./probe.js";
 import {
+  CREW,
+  CREW_QUEUE_FILE,
   type LeasedWork,
   type Priority,
   type Queue,
@@ -22,6 +25,10 @@ export const STOP_FILE = "stop.request";
 /** Two void or timeout probes and the day stays void. */
 export const MAX_VOIDS = 2;
 export const VOID_RETRY_MS = 60_000;
+/** A crew probe that was void is run again under the next repetition slot, this far on (same instant, same scope). */
+export const VOID_SLOT = 100;
+/** Void slots tried for one crew probe across every retry of its step. */
+export const MAX_SLOTS = 10;
 
 export interface Timings {
   heartbeatMs: number;
@@ -246,14 +253,6 @@ function resolveShift(ledger: Ledger, config: Config, o: ShiftOptions, nowMs: nu
 
 // ---------------------------------------------------------------- the night
 
-interface Prepared {
-  target: Target;
-  treeSha: string;
-  image?: string | undefined;
-  workdir?: string | undefined;
-  excluded: Set<string>;
-}
-
 /** Runs (or resumes) one shift to its end, a stop, or `--until-done`. Returns the exit code. */
 export async function runShift(
   ctx: { config: Config; baseDir: string; ledger: Ledger },
@@ -291,6 +290,7 @@ export async function runShift(
   const ownServer = !shared.server;
 
   let queue: Queue | undefined;
+  let crewQueue: Queue | undefined;
   let signalled = false;
   const offSignal = deps.onSignal(() => {
     signalled = true;
@@ -326,14 +326,16 @@ export async function runShift(
     };
     const heartbeat = (busy: number) => {
       const s = ledger.shiftStats(shiftId);
+      const b = ledger.bombCounts(shiftId);
       const at = new Date(deps.now()).toISOString();
       health.lastHeartbeat = at;
       say(
         "system",
         `heartbeat: ${count(s.decided)} of ${count(s.days)} days decided, ${count(s.failing)} failing, ` +
-          `${count(s.void)} void, ${plural(busy, "traveller")} busy`,
+          `${count(s.void)} void, ${plural(busy, "traveller")} busy, ${plural(b.confirmed, "bomb")} confirmed, ` +
+          `${count(b.dismissed)} dismissed`,
         "heartbeat",
-        { ...s, busy },
+        { ...s, busy, bombs: b },
       );
     };
     const endText = new Date(endMs).toISOString();
@@ -405,7 +407,8 @@ export async function runShift(
 
     // 5. Jobs.
     queue = shared.queue ?? deps.openQueue({ dataDir, tenants: config.targets.map((x) => x.id) });
-    const reclaimed = queue.reclaimOrphans(SWEEP);
+    crewQueue = deps.openQueue({ dataDir, tenants: config.targets.map((x) => x.id), file: CREW_QUEUE_FILE });
+    const reclaimed = queue.reclaimOrphans(SWEEP) + crewQueue.reclaimOrphans(CREW);
     if (reclaimed > 0) {
       ledger.addEvent({
         shiftId,
@@ -422,6 +425,7 @@ export async function runShift(
 
     // 6. Workers.
     const q = queue;
+    const crewQ = crewQueue;
     let leasing = true;
     let diskPaused = false;
     let diskUnreadable = false;
@@ -460,7 +464,8 @@ export async function runShift(
       return true;
     };
 
-    const recordDay = (p: SweepPayload, probe: ProbeRow | undefined, kept: boolean, prep: Prepared) => {
+    /** Writes the day's verdict; returns the ids of its failing tests when the day fails. */
+    const recordDay = (p: SweepPayload, probe: ProbeRow | undefined, kept: boolean, prep: Prepared): string[] => {
       const failing = probe ? ledger.failuresOf(probe.id).filter((f) => !prep.excluded.has(f.testId)) : [];
       const state =
         !probe || probe.status === "void" || probe.status === "timeout"
@@ -480,11 +485,163 @@ export async function runShift(
       if (state === "fail") {
         const how = kept ? "kept from an earlier probe" : shortContainer(probe?.container_id ?? null);
         say("traveller", `${where}: ${plural(failing.length, "test")}, ${how}`, "day", data);
-      } else if (state === "void") {
+        return data.failing;
+      }
+      if (state === "void") {
         say("traveller", `${where}: ${MAX_VOIDS} probes were void or timed out`, "day", data);
       } else {
         ledger.addEvent({ shiftId, level: "info", kind: "day", targetId: p.targetId, message: where, data });
       }
+      return [];
+    };
+
+    /** A failing day goes to the crew queue before the sweep's lease is completed; the line is logged after. */
+    const finishDay = (
+      p: SweepPayload,
+      failing: string[],
+      leaseId: string,
+      result: Record<string, string | boolean>,
+    ) => {
+      const line = failing.length > 0 ? handOffDay(stepCtx, p.targetId, p.day, failing) : undefined;
+      settle("complete", () => q.complete(leaseId, result));
+      if (line)
+        say("traveller", line, "handoff", { targetId: p.targetId, day: p.day, step: "recheck", tests: failing });
+    };
+
+    /** Runs one probe the crash-rule way: `probe.start`, run, record, `probe.finish`. Throws when it cannot run. */
+    const runAndRecord = async (
+      req: ProbeRequest,
+      key: string,
+      lease: { queue: Queue; leaseId: string; what: string },
+      data: Record<string, unknown>,
+    ): Promise<ProbeResult> => {
+      const abort = new AbortController();
+      running.add(abort);
+      const groups: number[] = [];
+      const id = req.target.id;
+      ledger.addEvent({
+        shiftId,
+        level: "info",
+        kind: "probe.start",
+        targetId: id,
+        message: `${id} at ${req.atUtc}`,
+        data: { probeKey: key, ...data },
+      });
+      const renew = setInterval(() => {
+        try {
+          lease.queue.renew(lease.leaseId);
+        } catch (error) {
+          warn(`lease renewal failed for ${lease.what}: ${(error as Error).message}`);
+        }
+      }, t.renewMs);
+      renew.unref?.();
+      let result: ProbeResult;
+      try {
+        result = await deps.probe({
+          ...req,
+          signal: abort.signal,
+          onProcessGroup: (pgid) => {
+            groups.push(pgid);
+            ledger.addProc({ pgid, shift_id: shiftId, probe_key: key, started_at: new Date(deps.now()).toISOString() });
+          },
+        });
+      } finally {
+        clearInterval(renew);
+        running.delete(abort);
+        for (const pgid of groups) ledger.removeProc(pgid);
+      }
+      if (result.aborted) return result;
+      record(ledger, req, result, deps.randomId());
+      ledger.addEvent({
+        shiftId,
+        level: "info",
+        kind: "probe.finish",
+        targetId: id,
+        message: `${id} at ${req.atUtc}: ${result.status}`,
+        data: { probeKey: key, ...data, status: result.status },
+      });
+      return result;
+    };
+
+    /** Crew probes of the same key asked for at once (two workers, one instant) share one run. */
+    const inFlight = new Map<string, Promise<ProbeResult>>();
+
+    /**
+     * Crew probes are keyed too: a recorded decisive probe is reused. A void one moves on to the next slot
+     * (repetition + 100, + 200, ...); recorded voids are skipped without running, and after two new voids in
+     * one call the answer is void (the step then fails and, on its retry, goes on from the next free slot).
+     */
+    const crewProbe = async (prep: Prepared, ask: ProbeAsk, leaseId: string): Promise<Seen> => {
+      const family = {
+        targetId: prep.target.id,
+        treeSha: prep.treeSha,
+        atUtc: ask.atUtc,
+        timeZone: prep.target.timeZone,
+        scope: ask.scope,
+      };
+      let freshVoids = 0;
+      for (let slot = 0; slot < MAX_SLOTS && freshVoids < MAX_VOIDS; slot++) {
+        const repetition = ask.repetition + slot * VOID_SLOT;
+        const key = probeKey({ ...family, repetition });
+        let row = ledger.findProbe(key);
+        if (!row) {
+          // A bisect is many probes under one lease: renew it before each one.
+          settle("renew", () => crewQ.renew(leaseId));
+          freshVoids++;
+          const req: ProbeRequest = {
+            target: prep.target,
+            treeSha: prep.treeSha,
+            atUtc: ask.atUtc,
+            clock: prep.target.clock,
+            purpose: ask.purpose,
+            repetition,
+            shiftId,
+            home,
+            ...(ask.scope ? { scope: ask.scope } : {}),
+            ...(prep.image ? { image: prep.image } : {}),
+            ...(prep.workdir ? { workdir: prep.workdir } : {}),
+          };
+          const what = `${prep.target.id} ${ask.purpose} at ${ask.atUtc}`;
+          let run = inFlight.get(key);
+          let renew: ReturnType<typeof setInterval> | undefined;
+          if (run) {
+            // Joining another worker's run: keep this lease alive too.
+            renew = setInterval(() => settle("renew", () => crewQ.renew(leaseId)), t.renewMs);
+            renew.unref?.();
+          } else {
+            run = runAndRecord(req, key, { queue: crewQ, leaseId, what }, { purpose: ask.purpose });
+            inFlight.set(key, run);
+            void run.then(
+              () => inFlight.delete(key),
+              () => inFlight.delete(key),
+            );
+          }
+          let result: ProbeResult;
+          try {
+            result = await run;
+          } finally {
+            if (renew) clearInterval(renew);
+          }
+          if (result.aborted) throw new AbortedStep("stopped; runs again on resume");
+          row = ledger.findProbe(key);
+        }
+        if (row && (row.status === "pass" || row.status === "fail")) {
+          return { status: row.status, failing: new Set(ledger.failuresOf(row.id).map((f) => f.testId)) };
+        }
+      }
+      return { status: "void", failing: new Set() };
+    };
+
+    const stepCtx = {
+      shiftId,
+      ledger,
+      crew: crewQ,
+      sweep: q,
+      prepared,
+      rebisectMs: config.limits.rebisectMinutes * 60_000,
+      now: deps.now,
+      say,
+      probe: crewProbe,
     };
 
     const handle = async ({ item, leaseId }: LeasedWork): Promise<void> => {
@@ -500,8 +657,7 @@ export async function runShift(
       // The crash rule: the ledger first.
       const known = ledger.family(family);
       if (known.decisive) {
-        recordDay(p, known.decisive, true, prep);
-        return settle("complete", () => q.complete(leaseId, { kept: true }));
+        return finishDay(p, recordDay(p, known.decisive, true, prep), leaseId, { kept: true });
       }
       if (known.voids >= MAX_VOIDS) {
         recordDay(p, undefined, true, prep);
@@ -521,59 +677,19 @@ export async function runShift(
         ...(prep.workdir ? { workdir: prep.workdir } : {}),
       };
       const key = probeKey({ ...family, repetition: known.count });
-      const abort = new AbortController();
-      running.add(abort);
-      const groups: number[] = [];
-      ledger.addEvent({
-        shiftId,
-        level: "info",
-        kind: "probe.start",
-        targetId: p.targetId,
-        message: `${p.targetId} at ${atUtc}`,
-        data: { probeKey: key, day: p.day },
-      });
-      const renew = setInterval(() => {
-        try {
-          q.renew(leaseId);
-        } catch (error) {
-          warn(`lease renewal failed for ${p.targetId} ${p.day}: ${(error as Error).message}`);
-        }
-      }, t.renewMs);
       let result: ProbeResult;
       try {
-        result = await deps.probe({
-          ...req,
-          signal: abort.signal,
-          onProcessGroup: (pgid) => {
-            groups.push(pgid);
-            ledger.addProc({ pgid, shift_id: shiftId, probe_key: key, started_at: new Date(deps.now()).toISOString() });
-          },
-        });
+        result = await runAndRecord(req, key, { queue: q, leaseId, what: `${p.targetId} ${p.day}` }, { day: p.day });
       } catch (error) {
         warn(`probe of ${p.targetId} on ${p.day} could not run: ${(error as Error).message}`);
         return settle("fail", () => q.fail(leaseId, (error as Error).message, VOID_RETRY_MS));
-      } finally {
-        clearInterval(renew);
-        running.delete(abort);
-        for (const pgid of groups) ledger.removeProc(pgid);
       }
       if (result.aborted) return settle("defer", () => q.defer(leaseId, "stopped; runs again on resume"));
-
-      record(ledger, req, result, deps.randomId());
-      ledger.addEvent({
-        shiftId,
-        level: "info",
-        kind: "probe.finish",
-        targetId: p.targetId,
-        message: `${p.targetId} at ${atUtc}: ${result.status}`,
-        data: { probeKey: key, day: p.day, status: result.status },
-      });
       const voidNow = result.status === "void" || result.status === "timeout";
       if (voidNow && known.voids + 1 < MAX_VOIDS) {
         return settle("fail", () => q.fail(leaseId, result.voidReason ?? result.status, VOID_RETRY_MS));
       }
-      recordDay(p, ledger.findProbe(key), false, prep);
-      settle("complete", () => q.complete(leaseId, { status: result.status }));
+      finishDay(p, recordDay(p, ledger.findProbe(key), false, prep), leaseId, { status: result.status });
     };
 
     const worker = async (n: number): Promise<void> => {
@@ -584,14 +700,16 @@ export async function runShift(
           continue;
         }
         if (!leasing || deps.now() >= endMs) break;
-        const leased = q.lease(workerId, SWEEP);
+        // Crew steps first, so bombs are pinned early in the night; the sweep only when none is ready.
+        const leased = crewQ.lease(workerId, CREW) ?? q.lease(workerId, SWEEP);
         if (!leased) {
           await deps.sleep(t.idleMs);
           continue;
         }
         busy++;
         try {
-          await handle(leased);
+          if (leased.item.kind === CREW) await runStep(stepCtx, leased);
+          else await handle(leased);
         } catch (error) {
           warn(`job ${leased.item.idempotencyKey} broke: ${(error as Error).message}`);
         } finally {
@@ -613,7 +731,7 @@ export async function runShift(
         reason = "end";
         break;
       }
-      if (o.untilDone && busy === 0 && q.pending(shiftId) === 0) {
+      if (o.untilDone && busy === 0 && q.pending(shiftId) === 0 && crewQ.pending(shiftId) === 0) {
         reason = "done";
         break;
       }
@@ -653,18 +771,21 @@ export async function runShift(
     const quiet = ledger.longestQuietStretch(shiftId);
     ledger.updateShift(shiftId, { status: "finished", ended_at: new Date(deps.now()).toISOString() });
     const quietText = quiet ? `, longest quiet stretch ${(quiet.ms / 3_600_000).toFixed(2)} h` : "";
+    const b = ledger.bombCounts(shiftId);
     say(
       "system",
       `finished (${reason === "done" ? "every day done" : "end of shift"}): ${count(s.decided)} of ${count(s.days)} days decided, ` +
         `${count(s.failing)} failing, ${count(s.void)} void, ${count(s.kept)} kept, ${plural(s.starts, "probe")} run, ` +
-        `${count(s.repeated)} repeated, ${count(s.interrupted)} interrupted${quietText}`,
+        `${count(s.repeated)} repeated, ${count(s.interrupted)} interrupted${quietText}; ` +
+        `${plural(b.confirmed, "bomb")} confirmed, ${count(b.dismissed)} dismissed`,
       "shift.finish",
-      { ...s, quiet: quiet ?? null },
+      { ...s, quiet: quiet ?? null, bombs: b },
     );
     return { code: 0, shiftId, status: "finished" };
   } finally {
     offSignal();
     if (queue && !shared.queue) queue.close();
+    crewQueue?.close();
     if (ownServer) await server.close();
   }
 }

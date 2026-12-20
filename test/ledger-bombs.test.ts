@@ -192,6 +192,7 @@ describe("what the ledger knows for bisects", () => {
       { testId: "a", message: null },
     ]);
     l.recordProbe(probe("p7", { at_utc: at("7"), tree_sha: "older" }), []);
+    l.recordProbe(probe("p9", { at_utc: at("8"), purpose: "bisect" }), []);
     // The same instant twice (a whole-suite pass and a scoped fail): the fail wins.
     l.recordProbe(probe("p8", { at_utc: at("6"), repetition: 1 }), []);
     const q = { targetId: "gym", treeSha: "tree", testIds: ["a"] };

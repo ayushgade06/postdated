@@ -92,12 +92,12 @@ describe("a fresh shift", () => {
     const outcome = await w.shift({ days: 14, targets: ["gym"], workers: 1 });
     expect(outcome).toEqual({ code: 0, shiftId: "s-20261220-200000", status: "finished" });
     const id = "s-20261220-200000";
-    expect(w.probes.map((p) => p.atUtc.slice(0, 10)).slice(0, 4)).toEqual([
-      "2026-12-31",
-      "2027-01-01",
-      "2026-12-20",
-      "2026-12-27",
-    ]);
+    const sweeps = () => w.probes.filter((p) => p.purpose === "sweep");
+    expect(
+      sweeps()
+        .map((p) => p.atUtc.slice(0, 10))
+        .slice(0, 4),
+    ).toEqual(["2026-12-31", "2027-01-01", "2026-12-20", "2026-12-27"]);
     expect(w.probes[0]).toMatchObject({
       purpose: "sweep",
       repetition: 0,
@@ -107,17 +107,24 @@ describe("a fresh shift", () => {
       home: homeLabel(w.dataDir),
       atUtc: "2026-12-31T12:00:00Z",
     });
+    // 14 sweep probes; the failing day is rechecked (3 runs at noon), bisected from the day before (17 new: both
+    // ends are sweep probes), bisected again (18 new: hi reuses the first recheck run, repetition 1), and its end
+    // is found between noon on 1 and 2 January (17 new).
+    expect(w.probes.length).toBe(14 + 3 + 17 + 18 + 17);
     expect(w.ledger.shiftStats(id)).toEqual({
       days: 14,
       decided: 14,
       kept: 0,
       failing: 1,
       void: 0,
-      starts: 14,
-      finishes: 14,
+      starts: w.probes.length,
+      finishes: w.probes.length,
       repeated: 0,
       interrupted: 0,
     });
+    expect(w.ledger.bombsOfShift(id)).toMatchObject([
+      { break_utc: "2027-01-01T00:00:00Z", status: "confirmed", bisect_1: "2027-01-01T00:00:00Z" },
+    ]);
     const log = w.nightLog(id);
     expect(log).toMatch(/^\d\d:\d\d {2}system {7}shift s-20261220-200000 started: gym, 14 days from 2026-12-20/m);
     expect(log).toMatch(
@@ -125,11 +132,23 @@ describe("a fresh shift", () => {
     );
     const lines = logLines(log);
     expect(lines[0]).toContain("1 worker, ends 2026-12-20T21:00:00.000Z (times here are ");
-    expect(lines).toContain("system       heartbeat: 0 of 14 days decided, 0 failing, 0 void, 0 travellers busy");
+    expect(lines).toContain(
+      "system       heartbeat: 0 of 14 days decided, 0 failing, 0 void, 0 travellers busy, 0 bombs confirmed, 0 dismissed",
+    );
     expect(lines).toContain("system       gym prepared: suite 1,369 ms, 1 excluded test");
     expect(lines.filter((l) => l.includes("fails on"))).toHaveLength(1); // the excluded-only failure is a pass
     expect(lines.at(-1)).toMatch(
-      /^system {7}finished \(every day done\): 14 of 14 days decided, 1 failing, 0 void, 0 kept, 14 probes run, 0 repeated, 0 interrupted, longest quiet stretch 0\.00 h$/,
+      /^system {7}finished \(every day done\): 14 of 14 days decided, 1 failing, 0 void, 0 kept, 69 probes run, 0 repeated, 0 interrupted, longest quiet stretch 0\.17 h; 1 bomb confirmed, 0 dismissed$/,
+    );
+    const bomb = w.ledger.bombsOfShift(id)[0]?.id as string;
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        "traveller    gym 2027-01-01 fails (1 test), hands it to the rechecker",
+        "traveller    gym 2027-01-01 still fails after 3 re-runs (1 test), hands it to the bisector",
+        `traveller    gym breaks at 2027-01-01 00:00:00 UTC (${bomb}, 1 test, 19 probes). Second bisect after 10 min`,
+        `traveller    gym breaks at 2027-01-01 00:00:00 UTC, same second twice. Confirmed ${bomb}`,
+        `traveller    gym ${bomb} passes again from 2027-01-02 00:00:00 UTC (19 probes)`,
+      ]),
     );
     const jsonl = readFileSync(join(w.dataDir, id, "log.jsonl"), "utf8")
       .trim()
@@ -141,9 +160,10 @@ describe("a fresh shift", () => {
 
     // The same command again: a new shift whose days are all kept, no probe runs.
     w.clock.t += 60_000;
+    const before = w.probes.length;
     const again = await w.shift({ days: 14, targets: ["gym"], workers: 2 });
     expect(again.shiftId).not.toBe(id);
-    expect(w.probes).toHaveLength(14);
+    expect(w.probes).toHaveLength(before); // the failing day is covered by the bomb: no crew job either
     expect(w.ledger.shiftStats(again.shiftId as string)).toMatchObject({
       decided: 14,
       kept: 14,
@@ -266,7 +286,7 @@ describe("the crash rule", () => {
     expect(w.queue.raw.expireLeases().map((i) => i.attempts)).toEqual([1]);
     const outcome = await w.shift({});
     expect(outcome).toMatchObject({ shiftId: "s-x", status: "finished" });
-    expect(w.probes).toHaveLength(0);
+    expect(w.probes.filter((p) => p.purpose === "sweep")).toHaveLength(0);
     expect(w.queue.raw.list({ state: "done" })).toHaveLength(1);
     expect(w.ledger.shiftStats("s-x")).toMatchObject({ decided: 1, kept: 1, failing: 1, repeated: 0, interrupted: 1 });
     expect(logLines(w.nightLog("s-x"))).toContain(
@@ -389,7 +409,9 @@ describe("the end of a shift", () => {
     expect(w.clock.t).toBeGreaterThanOrEqual(START + 30 * 60_000);
     const beats = logLines(w.nightLog(outcome.shiftId as string)).filter((l) => l.includes("heartbeat"));
     expect(beats.length).toBeGreaterThanOrEqual(6);
-    expect(beats.at(-1)).toBe("system       heartbeat: 2 of 2 days decided, 0 failing, 0 void, 0 travellers busy");
+    expect(beats.at(-1)).toBe(
+      "system       heartbeat: 2 of 2 days decided, 0 failing, 0 void, 0 travellers busy, 0 bombs confirmed, 0 dismissed",
+    );
     const quiet = w.ledger.longestQuietStretch(outcome.shiftId as string);
     expect(quiet?.ms).toBeGreaterThanOrEqual(25 * 60_000);
   });
