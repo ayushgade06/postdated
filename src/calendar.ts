@@ -83,7 +83,7 @@ export function riskyDaysOfYear(year: number): IsoDay[] {
   for (let month = 1; month <= 12; month++) days.add(utcDay(year, month + 1, 0));
   for (const day of clockChangeDays(year)) days.add(day);
   if (year === 2038) days.add(Y2038_DAY);
-  return [...days].sort();
+  return [...days].sort((a, b) => a.localeCompare(b));
 }
 
 /** Risky days from `from` to `to`, both included, sorted, without duplicates. */

@@ -110,6 +110,21 @@ describe("riskyDaysOfYear", () => {
     expect(riskyDaysOfYear(2038)).toContain("2038-01-19");
     expect(riskyDaysOfYear(2037)).not.toContain("2037-01-19");
   });
+
+  it("returns days in strict chronological order, not insertion order", () => {
+    for (const year of [2026, 2027, 2028, 2037, 2038, 2100]) {
+      const days = riskyDaysOfYear(year);
+      const times = days.map((day) => parseDay(day).getTime());
+      for (let i = 1; i < times.length; i++) {
+        expect(times[i]).toBeGreaterThan(times[i - 1] as number);
+      }
+    }
+    // 1 April is added before the month ends, yet must follow 31 March.
+    const days = riskyDaysOfYear(2027);
+    expect(days.indexOf("2027-04-01")).toBe(days.indexOf("2027-03-31") + 1);
+    // 2038-01-19 is added last, yet must sit between 1 and 31 January.
+    expect(riskyDaysOfYear(2038).slice(0, 3)).toEqual(["2038-01-01", "2038-01-19", "2038-01-31"]);
+  });
 });
 
 describe("riskyDays", () => {
