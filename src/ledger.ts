@@ -32,7 +32,83 @@ CREATE TABLE IF NOT EXISTS events (
   bomb_id TEXT, message TEXT, data_json TEXT
 );
 CREATE INDEX IF NOT EXISTS events_shift_id ON events (shift_id, id);
+CREATE INDEX IF NOT EXISTS events_probe_key ON events (json_extract(data_json, '$.probeKey'), id)
+  WHERE kind IN ('probe.start', 'probe.finish');
+CREATE TABLE IF NOT EXISTS schedule (id TEXT PRIMARY KEY, last_run_at TEXT);
+CREATE TABLE IF NOT EXISTS procs (pgid INTEGER PRIMARY KEY, shift_id TEXT, probe_key TEXT, started_at TEXT);
 `;
+
+export type ShiftStatus = "running" | "stopped" | "finished";
+
+export interface ShiftRow {
+  id: string;
+  started_at: string;
+  ended_at: string | null;
+  planned_hours: number;
+  status: ShiftStatus;
+  restarts: number;
+  config_json: string;
+}
+
+export interface EventRow {
+  id: number;
+  shift_id: string | null;
+  at: string;
+  level: string;
+  kind: string;
+  target_id: string | null;
+  bomb_id: string | null;
+  message: string;
+  data_json: string | null;
+}
+
+/** Every probe of one family differs only in its repetition. */
+export interface ProbeFamily {
+  targetId: string;
+  treeSha: string;
+  atUtc: string;
+  timeZone: string;
+  scope?: readonly string[] | undefined;
+}
+
+export interface FamilySummary {
+  /** The first pass or fail, if any. */
+  decisive: ProbeRow | undefined;
+  /** Void and timeout probes. */
+  voids: number;
+  /** All probes of the family: the next repetition number. */
+  count: number;
+}
+
+export interface ShiftStats {
+  days: number;
+  decided: number;
+  kept: number;
+  failing: number;
+  void: number;
+  starts: number;
+  finishes: number;
+  repeated: number;
+  interrupted: number;
+}
+
+export interface QuietStretch {
+  startAt: string;
+  endAt: string;
+  ms: number;
+}
+
+export interface ProcRow {
+  pgid: number;
+  shift_id: string;
+  probe_key: string;
+  started_at: string;
+}
+
+/** Heartbeats further apart than this break a quiet stretch: nobody can prove the crew was alive. */
+export const MAX_HEARTBEAT_GAP_MS = 10 * 60_000;
+
+const KEY = "json_extract(data_json, '$.probeKey')";
 
 export interface TargetRow {
   id: string;
@@ -74,7 +150,7 @@ export interface FailureRow {
 }
 
 export interface EventInput {
-  shiftId: string;
+  shiftId: string | null;
   at?: string;
   level: "info" | "warn" | "error";
   kind: string;
@@ -95,8 +171,7 @@ export interface ProbeKeyParts {
 
 /** Same inputs, same key: target, tree, instant, zone, sorted scope and repetition, joined with `|`. */
 export function probeKey(p: ProbeKeyParts): string {
-  const scope = [...(p.scope ?? [])].sort((a, b) => a.localeCompare(b)).join(",");
-  return [p.targetId, p.treeSha, p.atUtc, p.timeZone, scope, String(p.repetition)].join("|");
+  return [p.targetId, p.treeSha, p.atUtc, p.timeZone, scopeText(p.scope), String(p.repetition)].join("|");
 }
 
 export interface Ledger {
@@ -107,13 +182,45 @@ export interface Ledger {
   findProbe(key: string): ProbeRow | undefined;
   failuresOf(probeId: string): FailureRow[];
   addEvent(event: EventInput): number;
+  /** Called with each event row right after it is written. */
+  onEvent(listener: ((row: EventRow) => void) | undefined): void;
+  /** One `manual` event for a command a person typed, attached to the running or newest shift. */
+  addManual(command: string, options: Record<string, unknown>): number;
+  newestShift(): ShiftRow | undefined;
+  getShift(id: string): ShiftRow | undefined;
+  insertShift(row: ShiftRow): void;
+  updateShift(id: string, change: Partial<Pick<ShiftRow, "status" | "restarts" | "ended_at">>): void;
+  family(family: ProbeFamily): FamilySummary;
+  shiftStats(shiftId: string): ShiftStats;
+  longestQuietStretch(shiftId: string): QuietStretch | undefined;
+  getScheduleLastRun(id: string): string | undefined;
+  setScheduleLastRun(id: string, lastRunAt: string): void;
+  addProc(row: ProcRow): void;
+  removeProc(pgid: number): void;
+  listProcs(): ProcRow[];
   close(): void;
+}
+
+function scopeText(scope: readonly string[] | undefined): string {
+  return [...(scope ?? [])].sort((a, b) => a.localeCompare(b)).join(",");
+}
+
+function windowSize(configJson: string): number {
+  try {
+    const c = JSON.parse(configJson) as { days?: unknown; targets?: unknown };
+    const days = typeof c.days === "number" ? c.days : 0;
+    const targets = Array.isArray(c.targets) ? c.targets.length : 0;
+    return days * targets;
+  } catch {
+    return 0;
+  }
 }
 
 export function openLedger(file: string): Ledger {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  // FULL: a ledger commit is on disk before the queue lease is completed (the crash rule).
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
 
   const upsertTarget = db.prepare(`
@@ -138,6 +245,72 @@ export function openLedger(file: string): Ledger {
   const insertEvent = db.prepare(`
     INSERT INTO events (shift_id, at, level, kind, target_id, bomb_id, message, data_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const getEvent = db.prepare("SELECT * FROM events WHERE id = ?");
+  const newestShift = db.prepare("SELECT * FROM shifts ORDER BY started_at DESC, rowid DESC LIMIT 1");
+  const runningShift = db.prepare(
+    "SELECT * FROM shifts WHERE status = 'running' ORDER BY started_at DESC, rowid DESC LIMIT 1",
+  );
+  const getShift = db.prepare("SELECT * FROM shifts WHERE id = ?");
+  const insertShift = db.prepare(`
+    INSERT INTO shifts (id, started_at, ended_at, planned_hours, status, restarts, config_json)
+    VALUES (:id, :started_at, :ended_at, :planned_hours, :status, :restarts, :config_json)`);
+  const familyProbes = db.prepare(`
+    SELECT * FROM probes WHERE target_id = ? AND tree_sha = ? AND at_utc = ? AND scope = ?
+      AND probe_key LIKE ? ESCAPE '\\' ORDER BY repetition, started_at`);
+  const dayStats = db.prepare(`
+    WITH latest AS (
+      SELECT data_json FROM events WHERE id IN (
+        SELECT MAX(id) FROM events WHERE shift_id = ? AND kind = 'day'
+        GROUP BY target_id, json_extract(data_json, '$.day')))
+    SELECT
+      COALESCE(SUM(json_extract(data_json, '$.state') IN ('pass', 'fail')), 0) AS decided,
+      COALESCE(SUM(json_extract(data_json, '$.kept') = 1), 0) AS kept,
+      COALESCE(SUM(json_extract(data_json, '$.state') = 'fail'), 0) AS failing,
+      COALESCE(SUM(json_extract(data_json, '$.state') = 'void'), 0) AS void
+    FROM latest`);
+  const probeEventStats = db.prepare(`
+    SELECT
+      COALESCE(SUM(s.kind = 'probe.start'), 0) AS starts,
+      COALESCE(SUM(s.kind = 'probe.finish'), 0) AS finishes,
+      COALESCE(SUM(s.kind = 'probe.start' AND EXISTS (
+        SELECT 1 FROM events f WHERE f.kind IN ('probe.start', 'probe.finish') AND f.kind = 'probe.finish'
+          AND ${KEY.replace("data_json", "f.data_json")} = ${KEY.replace("data_json", "s.data_json")}
+          AND f.id < s.id)), 0) AS repeated,
+      COALESCE(SUM(s.kind = 'probe.start' AND (
+        SELECT n.kind FROM events n WHERE n.kind IN ('probe.start', 'probe.finish')
+          AND ${KEY.replace("data_json", "n.data_json")} = ${KEY.replace("data_json", "s.data_json")}
+          AND n.id > s.id ORDER BY n.id LIMIT 1) IS NOT 'probe.finish'), 0) AS interrupted
+    FROM events s WHERE s.shift_id = ? AND s.kind IN ('probe.start', 'probe.finish')`);
+  const quietEvents = db.prepare(
+    "SELECT kind, at FROM events WHERE shift_id = ? AND kind IN ('heartbeat', 'manual') ORDER BY id",
+  );
+  const getSchedule = db.prepare("SELECT last_run_at FROM schedule WHERE id = ?");
+  const setSchedule = db.prepare(
+    "INSERT INTO schedule (id, last_run_at) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET last_run_at = excluded.last_run_at",
+  );
+  const addProc = db.prepare(
+    "INSERT OR REPLACE INTO procs (pgid, shift_id, probe_key, started_at) VALUES (:pgid, :shift_id, :probe_key, :started_at)",
+  );
+  const removeProc = db.prepare("DELETE FROM procs WHERE pgid = ?");
+  const listProcs = db.prepare("SELECT * FROM procs ORDER BY pgid");
+
+  let listener: ((row: EventRow) => void) | undefined;
+  const addEvent = (e: EventInput): number => {
+    const id = Number(
+      insertEvent.run(
+        e.shiftId,
+        e.at ?? new Date().toISOString(),
+        e.level,
+        e.kind,
+        e.targetId ?? null,
+        e.bombId ?? null,
+        e.message,
+        e.data === undefined ? null : JSON.stringify(e.data),
+      ).lastInsertRowid,
+    );
+    if (listener) listener(getEvent.get(id) as unknown as EventRow);
+    return id;
+  };
 
   return {
     db,
@@ -163,19 +336,94 @@ export function openLedger(file: string): Ledger {
     },
     findProbe: (key) => findProbe.get(key) as ProbeRow | undefined,
     failuresOf: (probeId) => failuresOf.all(probeId) as unknown as FailureRow[],
-    addEvent: (e) =>
-      Number(
-        insertEvent.run(
-          e.shiftId,
-          e.at ?? new Date().toISOString(),
-          e.level,
-          e.kind,
-          e.targetId ?? null,
-          e.bombId ?? null,
-          e.message,
-          e.data === undefined ? null : JSON.stringify(e.data),
-        ).lastInsertRowid,
-      ),
+    addEvent,
+    onEvent: (fn) => {
+      listener = fn;
+    },
+    addManual: (command, options) => {
+      const shift = (runningShift.get() ?? newestShift.get()) as ShiftRow | undefined;
+      return addEvent({
+        shiftId: shift?.id ?? null,
+        level: "info",
+        kind: "manual",
+        message: `postdated ${command}`,
+        data: { command, options },
+      });
+    },
+    newestShift: () => newestShift.get() as ShiftRow | undefined,
+    getShift: (id) => getShift.get(id) as ShiftRow | undefined,
+    insertShift: (row) => {
+      insertShift.run({ ...row });
+    },
+    updateShift: (id, change) => {
+      for (const [column, value] of Object.entries(change)) {
+        if (!["status", "restarts", "ended_at"].includes(column)) throw new Error(`Cannot update shifts.${column}`);
+        db.prepare(`UPDATE shifts SET ${column} = ? WHERE id = ?`).run(value as string | number | null, id);
+      }
+    },
+    family: (f) => {
+      const keyPrefix = probeKey({ ...f, repetition: 0 })
+        .replace(/0$/, "")
+        .replaceAll(/[\\%_]/g, "\\$&");
+      const rows = familyProbes.all(
+        f.targetId,
+        f.treeSha,
+        f.atUtc,
+        scopeText(f.scope),
+        `${keyPrefix}%`,
+      ) as unknown as ProbeRow[];
+      return {
+        decisive: rows.find((r) => r.status === "pass" || r.status === "fail"),
+        voids: rows.filter((r) => r.status === "void" || r.status === "timeout").length,
+        count: rows.length,
+      };
+    },
+    shiftStats: (shiftId) => {
+      const shift = getShift.get(shiftId) as ShiftRow | undefined;
+      const d = dayStats.get(shiftId) as Record<string, number>;
+      const p = probeEventStats.get(shiftId) as Record<string, number>;
+      return {
+        days: shift ? windowSize(shift.config_json) : 0,
+        decided: d.decided as number,
+        kept: d.kept as number,
+        failing: d.failing as number,
+        void: d.void as number,
+        starts: p.starts as number,
+        finishes: p.finishes as number,
+        repeated: p.repeated as number,
+        interrupted: p.interrupted as number,
+      };
+    },
+    longestQuietStretch: (shiftId) => {
+      let best: QuietStretch | undefined;
+      let start: number | undefined;
+      let last: number | undefined;
+      for (const e of quietEvents.all(shiftId) as { kind: string; at: string }[]) {
+        if (e.kind === "manual") {
+          start = undefined;
+          last = undefined;
+          continue;
+        }
+        const at = Date.parse(e.at);
+        if (start === undefined || last === undefined || at - last > MAX_HEARTBEAT_GAP_MS) start = at;
+        last = at;
+        if (!best || last - start > best.ms) {
+          best = { startAt: new Date(start).toISOString(), endAt: new Date(last).toISOString(), ms: last - start };
+        }
+      }
+      return best;
+    },
+    getScheduleLastRun: (id) => (getSchedule.get(id) as { last_run_at: string } | undefined)?.last_run_at,
+    setScheduleLastRun: (id, lastRunAt) => {
+      setSchedule.run(id, lastRunAt);
+    },
+    addProc: (row) => {
+      addProc.run({ ...row });
+    },
+    removeProc: (pgid) => {
+      removeProc.run(pgid);
+    },
+    listProcs: () => listProcs.all() as unknown as ProcRow[],
     close: () => db.close(),
   };
 }

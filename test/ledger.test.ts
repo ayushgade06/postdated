@@ -50,9 +50,10 @@ describe("openLedger", () => {
       (db.prepare("SELECT name FROM sqlite_master WHERE type = ? ORDER BY name").all(type) as { name: string }[])
         .map((r) => r.name)
         .filter((n) => !n.startsWith("sqlite_"));
-    expect(names("table")).toEqual(["events", "failures", "probes", "shifts", "targets"]);
-    expect(names("index")).toEqual(["events_shift_id", "probes_shift_status", "probes_target_at"]);
+    expect(names("table")).toEqual(["events", "failures", "probes", "procs", "schedule", "shifts", "targets"]);
+    expect(names("index")).toEqual(["events_probe_key", "events_shift_id", "probes_shift_status", "probes_target_at"]);
     expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+    expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     const cols = (db.prepare("PRAGMA table_info(probes)").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual([

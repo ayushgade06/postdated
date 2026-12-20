@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { statfs } from "node:fs/promises";
+import { DEFAULT_PORT } from "./config.js";
+import { type PortState, probePort } from "./server.js";
 
 export const MIN_NODE = [22, 18] as const;
 /** Below this the sweep pauses (plan 17.14), so doctor warns at the same line. */
@@ -9,6 +11,8 @@ export interface Check {
   name: string;
   ok: boolean;
   detail: string;
+  /** Worth knowing, but not a reason to call the machine not ready. */
+  warn?: boolean;
 }
 
 export interface RunResult {
@@ -22,6 +26,7 @@ export interface DoctorDeps {
   env: Record<string, string | undefined>;
   run: (command: string, args: string[]) => Promise<RunResult>;
   freeBytes: (path: string) => Promise<number>;
+  portState: (port: number) => Promise<PortState>;
 }
 
 export function checkNode(version: string): Check {
@@ -53,6 +58,23 @@ export function checkSonarToken(env: DoctorDeps["env"]): Check {
   return { name: "SONAR_TOKEN", ok, detail: ok ? "set" : "missing: the SonarQube gate cannot run" };
 }
 
+/** A warning only: the store key is used from M5. Its value is never read into the output. */
+export function checkOmegaStoreKey(env: DoctorDeps["env"]): Check {
+  return env.OMEGA_STORE_KEY?.trim()
+    ? { name: "OMEGA_STORE_KEY", ok: true, detail: "set" }
+    : { name: "OMEGA_STORE_KEY", ok: true, warn: true, detail: "not set: needed from M5, the sweep still runs" };
+}
+
+export async function checkPort(deps: DoctorDeps, port: number): Promise<Check> {
+  const found = await deps.portState(port);
+  if (found.state === "free") return { name: "port", ok: true, detail: `${port} is free` };
+  if (found.state === "postdated") {
+    const shift = found.health.shift ? ` (shift ${found.health.shift})` : "";
+    return { name: "port", ok: true, detail: `a Postdated already answers on ${port}${shift}` };
+  }
+  return { name: "port", ok: false, detail: `${port} is used by another program: set port in the config` };
+}
+
 export async function checkDisk(deps: DoctorDeps, path: string): Promise<Check> {
   try {
     const free = await deps.freeBytes(path);
@@ -64,7 +86,7 @@ export async function checkDisk(deps: DoctorDeps, path: string): Promise<Check> 
   }
 }
 
-export async function runDoctor(deps: DoctorDeps, fallbackPath: string): Promise<Check[]> {
+export async function runDoctor(deps: DoctorDeps, fallbackPath: string, port = DEFAULT_PORT): Promise<Check[]> {
   const docker = await checkDocker(deps);
   // On Docker Desktop the root dir lives inside a VM and is not a host path;
   // then the current directory's drive is the best measure we have.
@@ -75,6 +97,8 @@ export async function runDoctor(deps: DoctorDeps, fallbackPath: string): Promise
     dockerCheck,
     await checkTirion(deps),
     checkSonarToken(deps.env),
+    checkOmegaStoreKey(deps.env),
+    await checkPort(deps, port),
     await checkDisk(deps, diskPath),
   ];
 }
@@ -90,7 +114,8 @@ async function canStat(deps: DoctorDeps, path: string): Promise<boolean> {
 
 export function formatChecks(checks: Check[]): string {
   const width = Math.max(...checks.map((c) => c.name.length));
-  const lines = checks.map((c) => `${c.ok ? "ok  " : "FAIL"}  ${c.name.padEnd(width)}  ${c.detail}`);
+  const label = (c: Check) => (!c.ok ? "FAIL" : c.warn ? "warn" : "ok  ");
+  const lines = checks.map((c) => `${label(c)}  ${c.name.padEnd(width)}  ${c.detail}`);
   const ready = checks.every((c) => c.ok);
   return `${lines.join("\n")}\n${ready ? "ready" : "not ready"}\n`;
 }
@@ -108,4 +133,5 @@ export const realDeps: DoctorDeps = {
     const stats = await statfs(path);
     return stats.bavail * stats.bsize;
   },
+  portState: (port) => probePort(port),
 };

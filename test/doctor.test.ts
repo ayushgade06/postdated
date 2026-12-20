@@ -22,6 +22,7 @@ function fakeDeps(over: Partial<DoctorDeps> & { results?: Record<string, RunResu
     env: { SONAR_TOKEN: "secret-value-123" },
     run: async (command) => results[command] ?? { ok: false, stdout: "" },
     freeBytes: async () => MIN_FREE_BYTES * 2,
+    portState: async () => ({ state: "free" }),
     ...over,
   };
 }
@@ -68,7 +69,15 @@ describe("runDoctor", () => {
       },
     });
     const checks = await runDoctor(deps, "/work");
-    expect(checks.map((c) => c.name)).toEqual(["node", "docker", "tirion", "SONAR_TOKEN", "disk"]);
+    expect(checks.map((c) => c.name)).toEqual([
+      "node",
+      "docker",
+      "tirion",
+      "SONAR_TOKEN",
+      "OMEGA_STORE_KEY",
+      "port",
+      "disk",
+    ]);
     expect(checks.every((c) => c.ok)).toBe(true);
     expect(seen.at(-1)).toBe("/var/lib/docker");
   });
@@ -93,6 +102,7 @@ describe("runDoctor", () => {
     });
     const checks = await runDoctor(deps, "/work");
     expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["node", "docker", "tirion", "SONAR_TOKEN", "disk"]);
+    expect(checks.find((c) => c.name === "OMEGA_STORE_KEY")).toMatchObject({ ok: true, warn: true });
   });
 
   it("reports an unreadable disk", async () => {

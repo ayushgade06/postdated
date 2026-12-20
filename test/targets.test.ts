@@ -186,7 +186,7 @@ describe("prepareAll", () => {
       ],
     });
     const outcomes = await prepareAll([gym as Target], base, d);
-    expect(outcomes).toEqual([{ id: "gym", ok: true }]);
+    expect(outcomes).toEqual([{ id: "gym", ok: true, treeSha: treeShaFor(gym as Target, base), image: tag }]);
     expect(d.runs.map((r) => r.args[0])).toEqual(["image"]);
     expect(d.probes.map((p) => [p.purpose, p.clock, p.atUtc, p.repetition, p.image])).toEqual([
       ["placebo", "frozen", "2026-12-20T10:00:00Z", 0, tag],
@@ -210,7 +210,7 @@ describe("prepareAll", () => {
     const outcomes = await prepareAll(targets(LOCAL, GIT), base, d);
     expect(outcomes).toEqual([
       { id: "gym", ok: false, reason: "image build failed:\nstep 3\nERROR: apt failed" },
-      { id: "remote", ok: true },
+      { id: "remote", ok: true, treeSha: "0123456789abcdef", image: "postdated/remote:0123456789ab" },
     ]);
     const builds = d.runs.filter((r) => r.args[0] === "build");
     expect(builds.map((b) => b.args)).toEqual([

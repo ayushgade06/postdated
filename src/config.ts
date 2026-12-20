@@ -104,12 +104,17 @@ const limitsSchema = z.strictObject({
   triesPerBomb: z.number().int().positive().default(3),
   maxChangedLines: z.number().int().positive().default(80),
   minFreeGb: z.number().nonnegative().default(3),
+  workers: z.number().int().positive().max(32).default(2),
 });
+
+export const DEFAULT_PORT = 2027;
 
 export const configSchema = z
   .strictObject({
     targets: z.array(targetSchema).min(1),
     dataDir: z.string().min(1).default("runs"),
+    /** One data folder, one port: the port is the lock that keeps a second crew out. */
+    port: z.number().int().min(1).max(65_535).default(DEFAULT_PORT),
     limits: limitsSchema.prefault({}),
   })
   .superRefine((c, ctx) => {

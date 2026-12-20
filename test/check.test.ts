@@ -103,6 +103,12 @@ function commands(results: ProbeResult[] | ((req: ProbeRequest) => ProbeResult))
       opened.push(l);
       return l;
     },
+    sleep: async () => {},
+    probePort: async () => ({ state: "free" }),
+    writeFile: () => {},
+    crew: () => {
+      throw new Error("no crew in check tests");
+    },
   };
   return { deps, seen, opened };
 }
