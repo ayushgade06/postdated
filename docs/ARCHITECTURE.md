@@ -2,13 +2,13 @@
 
 ## Two stores
 
-- **Omega's work queue** (`<dataDir>/omega-queue.sqlite`, `@future-agi/omega-core`) owns the *work*: which
+- **Omega's work queue** (`<dataDir>/omega-queue.sqlite`, `@future-agi/omega-core`) owns the _work_: which
   `(shift, target, day)` jobs are queued, leased or done. One job per day per target, key
   `<shift>|<target>|<day>`, tenant = target, priority from the calendar (risky days `high`, every seventh
   day `normal`, the rest `low`; age-up is off so the bands hold all night). Every change is an event in
   its SQLite log, replayed on open. Night jobs (`kind: night`) for `postdated nightly` live in the same
   file under their own kind and tenant.
-- **The ledger** (`<dataDir>/postdated.db`) owns what we *learned*: shifts, targets, every probe with its
+- **The ledger** (`<dataDir>/postdated.db`) owns what we _learned_: shifts, targets, every probe with its
   failures, and the events (`log.jsonl` is a copy of them). `PRAGMA synchronous = FULL`, so a probe row is
   on disk before its lease is completed.
 
@@ -20,7 +20,7 @@ After a crash the two can disagree (the probe is in the ledger, but its lease wa
 A worker that leases a job looks in the ledger first:
 
 1. A decisive probe (pass or fail) of the family (target, tree, instant, time zone, scope; any
-   repetition, from any shift or `check`) already exists: complete the lease, run nothing. The day is *kept*.
+   repetition, from any shift or `check`) already exists: complete the lease, run nothing. The day is _kept_.
 2. The family already has 2 void or timeout probes: complete it as void.
 3. Otherwise write `probe.start`, run the probe, write the probe row, write `probe.finish`, then
    complete the lease. A first void or timeout fails the lease with a 60 s backoff so it runs once more.
@@ -51,7 +51,7 @@ written, both with the probe key in `data_json`.
 
 Omega also has durable workflows that record which steps finished. Using them would give two sources of
 truth about what is finished: the workflow journal and the ledger. A crash between the two writes would
-then need a third rule to settle. With the queue only holding *work* and the ledger holding *results*,
+then need a third rule to settle. With the queue only holding _work_ and the ledger holding _results_,
 there is one place to ask "is this day done?", and the queue is just a fair, durable to-do list.
 
 `postdated nightly` uses only Omega's schedule planner (`runDueOmegaDurableTaskSchedules`): it computes
