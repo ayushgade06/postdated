@@ -48,33 +48,52 @@ async function freePort(): Promise<number> {
 
 const dirs: string[] = [];
 
-async function install(name: string): Promise<{ dir: string; config: string; db: string; sample: string }> {
+const TEST = "node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}";
+
+interface Install {
+  dir: string;
+  config: string;
+  db: string;
+  sample: string;
+  /**
+   * Rewrites the config. Slow adds one second to every probe, so a kill always lands in the middle of the
+   * sweep; the probe keys do not depend on the test command, so a later run without it keeps every probe.
+   */
+  pace: (slow: boolean) => void;
+}
+
+async function install(name: string, slow: boolean): Promise<Install> {
   const dir = mkdtempSync(join(tmpdir(), `pd-crash-${name}-`));
   dirs.push(dir);
   cpSync(join(repo, "samples", "gym-pass"), join(dir, "sample"), { recursive: true });
   const config = join(dir, "postdated.config.json");
-  writeFileSync(
-    config,
-    JSON.stringify({
-      dataDir: "data",
-      port: await freePort(),
-      targets: [
-        {
-          id: "gym-pass",
-          origin: "local:sample",
-          licence: "Apache-2.0",
-          baseImage: "node:22-bookworm",
-          install: "true",
-          runner: "process",
-          // One extra second per probe, so a kill always lands in the middle of the sweep.
-          test: "sleep 1; node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
-          testFiles: "test/*.test.js",
-          timeoutSeconds: 60,
-        },
-      ],
-    }),
-  );
-  return { dir, config, db: join(dir, "data", "postdated.db"), sample: join(dir, "sample") };
+  const port = await freePort();
+  const pace = (slowly: boolean) =>
+    writeFileSync(
+      config,
+      JSON.stringify({
+        dataDir: "data",
+        port,
+        targets: [
+          {
+            id: "gym-pass",
+            origin: "local:sample",
+            licence: "Apache-2.0",
+            baseImage: "node:22-bookworm",
+            install: "true",
+            runner: "process",
+            test: slowly ? `sleep 1; ${TEST}` : TEST,
+            testFiles: "test/*.test.js",
+            timeoutSeconds: 60,
+          },
+        ],
+        // The second bisect runs at once: waiting the default 10 real minutes would only slow the test.
+        // It is still a separate bisect under its own probes, and a moved instant is still dismissed.
+        limits: { rebisectMinutes: 0 },
+      }),
+    );
+  pace(slow);
+  return { dir, config, db: join(dir, "data", "postdated.db"), sample: join(dir, "sample"), pace };
 }
 
 interface Run {
@@ -138,9 +157,18 @@ interface DayOutcome {
   failing: string[];
 }
 
+/** A bomb as both runs should find it. A dismissed bomb's instant moves with the start time, so it is left out. */
+interface BombOutcome {
+  breakUtc: string | null;
+  endUtc: string | null;
+  status: string;
+  tests: string[];
+}
+
 function outcomes(db: string): {
   shifts: { id: string; restarts: number; status: string }[];
   days: Record<string, DayOutcome>;
+  bombs: BombOutcome[];
   stats: ReturnType<ReturnType<typeof openLedger>["shiftStats"]>;
   procs: number;
 } {
@@ -163,7 +191,16 @@ function outcomes(db: string): {
       const d = JSON.parse(r.data_json) as { day: string; state: string; failing: string[] };
       days[d.day] = { state: d.state, failing: [...d.failing].sort() };
     }
-    return { shifts, days, stats: ledger.shiftStats(id), procs: ledger.listProcs().length };
+    const bombs = ledger
+      .bombsOfShift(id)
+      .map((b) => ({
+        breakUtc: b.status === "dismissed" ? null : b.break_utc,
+        endUtc: b.end_utc,
+        status: b.status,
+        tests: [...ledger.testsOfBomb(b.id)].sort(),
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    return { shifts, days, bombs, stats: ledger.shiftStats(id), procs: ledger.listProcs().length };
   } finally {
     ledger.close();
   }
@@ -193,14 +230,15 @@ describe.skipIf(skipReason !== null)(`crash test ${skipReason ?? ""}`.trim(), ()
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   });
 
-  it(`survives ${KILLS} hard kills: every day decided, 0 repeated, same answers as a run without kills`, async () => {
+  it(`survives ${KILLS} hard kills: every day decided, 0 repeated, same days and bombs as a run without kills`, async () => {
     const seed = Number(process.env.PD_CRASH_SEED ?? Date.now() % 2_147_483_647);
     console.log(`crash test seed: ${seed} (set PD_CRASH_SEED=${seed} to replay)`);
     const random = seeded(seed);
 
-    const clean = await install("clean");
+    // The reference has no kills to land, so it runs at full speed from the start.
+    const clean = await install("clean", false);
     const reference = start(clean.config, clean.dir);
-    const crash = await install("kills");
+    const crash = await install("kills", true);
 
     let kills = 0;
     const killedGroups: number[] = [];
@@ -217,8 +255,12 @@ describe.skipIf(skipReason !== null)(`crash test ${skipReason ?? ""}`.trim(), ()
       kills++;
       console.log(`kill ${kills} at ${at} ms into the sweep`);
     }
+    // No more kills to land: the last run goes at full speed, through the serial bisects.
+    crash.pace(false);
+    const t0 = Date.now();
     const last = start(crash.config, crash.dir);
     expect(await last.exit, last.output()).toBe(0);
+    console.log(`last run after the kills: ${Date.now() - t0} ms`);
     expect(await reference.exit, reference.output()).toBe(0);
 
     const got = outcomes(crash.db);
@@ -231,6 +273,10 @@ describe.skipIf(skipReason !== null)(`crash test ${skipReason ?? ""}`.trim(), ()
     expect(got.stats.repeated).toBe(0);
     expect(got.stats.interrupted).toBeLessThanOrEqual(2 * kills);
     expect(got.days).toEqual(want.days);
+    // Every bomb the kills interrupted is still found, and settled, as in the run without kills. (The 20 days
+    // start today, so whether gym-pass has a bomb in them depends on the date: around New Year it has one.)
+    expect(want.bombs.every((b) => b.status !== "suspected")).toBe(true);
+    expect(got.bombs).toEqual(want.bombs);
     expect(want.stats).toMatchObject({ decided: DAYS, repeated: 0, interrupted: 0 });
     expect(last.output()).toMatch(/back on\. \d+ days kept, 0 repeated, \d+ interrupted days run again/);
 
@@ -238,5 +284,5 @@ describe.skipIf(skipReason !== null)(`crash test ${skipReason ?? ""}`.trim(), ()
     for (const pgid of killedGroups) expect(groupAlive(pgid)).toBe(false);
     expect(strays(crash.sample)).toEqual([]);
     expect(strays(clean.sample)).toEqual([]);
-  }, 600_000);
+  }, 120_000);
 });

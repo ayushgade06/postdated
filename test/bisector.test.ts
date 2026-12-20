@@ -301,6 +301,48 @@ describe("bisect and rebisect", () => {
     });
   });
 
+  it("with rebisectMinutes 0 still runs a separate second bisect and confirms the same instant", async () => {
+    const w = world({
+      limits: { rebisectMinutes: 0 },
+      probe: (req) => (req.atUtc >= "2027-01-01T00:00:00Z" ? failing(req, ["bomb"]) : result(req)),
+    });
+    const outcome = await w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const [bomb] = w.ledger.bombsOfShift(outcome.shiftId as string);
+    expect(bomb).toMatchObject({
+      status: "confirmed",
+      bisect_1: "2027-01-01T00:00:00Z",
+      bisect_2: "2027-01-01T00:00:00Z",
+    });
+    // Two bisects, each with its own probes: the first under repetition 0, the second under repetition 1.
+    const at = (repetition: number) =>
+      w.probes.filter((p) => p.purpose === "bisect" && p.repetition === repetition).map((p) => p.atUtc);
+    expect(at(0).length).toBeGreaterThan(0);
+    expect(at(1)).toContain("2027-01-01T00:00:00Z");
+    expect(
+      logLines(w.nightLog(outcome.shiftId as string)).some((l) =>
+        /^traveller {4}gym breaks at 2027-01-01 00:00:00 UTC \(.+\)\. Second bisect after 0 min$/.test(l),
+      ),
+    ).toBe(true);
+  });
+
+  it("with rebisectMinutes 0 still dismisses when the second bisect finds another instant", async () => {
+    const w = world({
+      limits: { rebisectMinutes: 0 },
+      probe: (req) => {
+        const from = req.purpose === "bisect" && req.repetition === 1 ? "2027-01-01T00:00:05Z" : "2027-01-01T00:00:00Z";
+        return req.atUtc >= from ? failing(req, ["moves"]) : result(req);
+      },
+    });
+    const outcome = await w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const [bomb] = w.ledger.bombsOfShift(outcome.shiftId as string);
+    expect(bomb).toMatchObject({
+      status: "dismissed",
+      bisect_1: "2027-01-01T00:00:00Z",
+      bisect_2: "2027-01-01T00:00:05Z",
+      dismiss_reason: "instant moves with the start time: 2027-01-01T00:00:00Z, then 2027-01-01T00:00:05Z",
+    });
+  });
+
   it("fails a bisect whose probe is void twice and finishes it on the retry", async () => {
     let voids = 2;
     const w = world({
