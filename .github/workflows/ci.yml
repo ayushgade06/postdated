@@ -27,6 +27,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      # The crash test runs the real CLI from dist/ (it builds again itself, so a local run works too).
+      - run: npm run build
       - run: npm test
 
       - name: SonarQube Cloud scan
