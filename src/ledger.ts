@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS probes (
 CREATE INDEX IF NOT EXISTS probes_target_at ON probes (target_id, at_utc);
 CREATE INDEX IF NOT EXISTS probes_shift_status ON probes (shift_id, status);
 CREATE TABLE IF NOT EXISTS failures (
-  probe_id TEXT REFERENCES probes (id), test_id TEXT, message TEXT, PRIMARY KEY (probe_id, test_id)
+  probe_id TEXT REFERENCES probes (id), test_id TEXT, message TEXT, file TEXT, PRIMARY KEY (probe_id, test_id)
 );
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, shift_id TEXT, at TEXT, level TEXT, kind TEXT, target_id TEXT,
@@ -36,7 +37,72 @@ CREATE INDEX IF NOT EXISTS events_probe_key ON events (json_extract(data_json, '
   WHERE kind IN ('probe.start', 'probe.finish');
 CREATE TABLE IF NOT EXISTS schedule (id TEXT PRIMARY KEY, last_run_at TEXT);
 CREATE TABLE IF NOT EXISTS procs (pgid INTEGER PRIMARY KEY, shift_id TEXT, probe_key TEXT, started_at TEXT);
+CREATE TABLE IF NOT EXISTS bombs (
+  id TEXT PRIMARY KEY, shift_id TEXT, target_id TEXT, break_utc TEXT, end_utc TEXT,
+  status TEXT CHECK (status IN ('suspected','confirmed','dismissed','diagnosed','fixing','gated','merged','parked',
+    'needs_human')),
+  class TEXT, root_cause TEXT, file TEXT, line INTEGER, in_test INTEGER, strategy TEXT, confidence REAL,
+  needs_human INTEGER, sonar_issue TEXT, bisect_1 TEXT, bisect_2 TEXT, dismiss_reason TEXT, created_at TEXT,
+  updated_at TEXT, UNIQUE (target_id, break_utc)
+);
+CREATE INDEX IF NOT EXISTS bombs_status ON bombs (status);
+CREATE TABLE IF NOT EXISTS bomb_tests (
+  bomb_id TEXT REFERENCES bombs (id), test_id TEXT, PRIMARY KEY (bomb_id, test_id)
+);
 `;
+
+export type BombStatus =
+  "suspected" | "confirmed" | "dismissed" | "diagnosed" | "fixing" | "gated" | "merged" | "parked" | "needs_human";
+
+/** The reason a flaky test is dismissed with; such a dismissal covers the test for the rest of its shift. */
+export const FLAKY_REASON = "passes on re-run";
+
+export interface BombRow {
+  id: string;
+  shift_id: string;
+  target_id: string;
+  break_utc: string;
+  end_utc: string | null;
+  status: BombStatus;
+  class: string | null;
+  root_cause: string | null;
+  file: string | null;
+  line: number | null;
+  in_test: number | null;
+  strategy: string | null;
+  confidence: number | null;
+  needs_human: number | null;
+  sonar_issue: string | null;
+  bisect_1: string | null;
+  bisect_2: string | null;
+  dismiss_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BombInput {
+  shiftId: string;
+  targetId: string;
+  breakUtc: string;
+  status: BombStatus;
+  tests: readonly string[];
+  bisect1?: string | undefined;
+  dismissReason?: string | undefined;
+  at: string;
+}
+
+export type BombChange = Partial<Pick<BombRow, "status" | "end_utc" | "bisect_1" | "bisect_2" | "dismiss_reason">>;
+
+/** One instant the ledger knows for a set of tests: did any of them fail there? */
+export interface KnownVerdict {
+  atUtc: string;
+  fails: boolean;
+}
+
+/** `b` and the first 6 hex of sha256(`<target>|<break_utc>`). */
+export function bombId(targetId: string, breakUtc: string): string {
+  return `b${createHash("sha256").update(`${targetId}|${breakUtc}`).digest("hex").slice(0, 6)}`;
+}
 
 export type ShiftStatus = "running" | "stopped" | "finished";
 
@@ -147,6 +213,8 @@ export interface ProbeRow {
 export interface FailureRow {
   testId: string;
   message: string | null;
+  /** The test file, when the JUnit report named one. */
+  file?: string | null;
 }
 
 export interface EventInput {
@@ -198,6 +266,34 @@ export interface Ledger {
   addProc(row: ProcRow): void;
   removeProc(pgid: number): void;
   listProcs(): ProcRow[];
+  /** Inserts the bomb, or adds the tests to the bomb already at that target and instant. */
+  saveBomb(input: BombInput): { bomb: BombRow; created: boolean };
+  updateBomb(id: string, change: BombChange, at: string): void;
+  getBomb(id: string): BombRow | undefined;
+  bombsOfShift(shiftId: string): BombRow[];
+  bombsOfTarget(targetId: string): BombRow[];
+  testsOfBomb(id: string): string[];
+  /**
+   * A failing test at an instant is covered when a bomb of the target (any status) holds it, broke at or
+   * before the instant and has not ended by then; or when it was dismissed as flaky in this shift.
+   */
+  isCovered(q: { shiftId: string; targetId: string; testId: string; atUtc: string }): boolean;
+  bombCounts(shiftId: string): { confirmed: number; dismissed: number };
+  /** The file of each test, from any failure that named one; tests never seen with a file are missing. */
+  filesOf(targetId: string, testIds: readonly string[]): Map<string, string>;
+  /**
+   * Every instant where a decided probe of the target and tree ran the given files (scope empty, or
+   * holding all of them), oldest first, with whether any of the tests failed there. Bisect probes are left
+   * out: a bisect replayed after a crash must start from the same bounds, so it asks the same instants.
+   */
+  knownVerdicts(q: {
+    targetId: string;
+    treeSha: string;
+    testIds: readonly string[];
+    files?: readonly string[] | undefined;
+  }): KnownVerdict[];
+  /** The newest placebo instant of a target. */
+  lastPlacebo(targetId: string): string | undefined;
   close(): void;
 }
 
@@ -222,6 +318,8 @@ export function openLedger(file: string): Ledger {
   // FULL: a ledger commit is on disk before the queue lease is completed (the crash rule).
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  const failureColumns = db.prepare("PRAGMA table_info(failures)").all() as { name: string }[];
+  if (!failureColumns.some((c) => c.name === "file")) db.exec("ALTER TABLE failures ADD COLUMN file TEXT");
 
   const upsertTarget = db.prepare(`
     INSERT INTO targets (id, origin, commit_sha, licence, image_id, suite_ms, time_zone, runner, mirror_repo,
@@ -239,9 +337,44 @@ export function openLedger(file: string): Ledger {
     VALUES (:id, :probe_key, :shift_id, :target_id, :tree_sha, :at_utc, :purpose, :scope, :repetition, :status,
       :tests, :failed, :duration_ms, :clock_seen, :container_id, :started_at, :finished_at)
     ON CONFLICT (probe_key) DO NOTHING`);
-  const insertFailure = db.prepare("INSERT OR IGNORE INTO failures (probe_id, test_id, message) VALUES (?, ?, ?)");
+  const insertFailure = db.prepare(
+    "INSERT OR IGNORE INTO failures (probe_id, test_id, message, file) VALUES (?, ?, ?, ?)",
+  );
   const findProbe = db.prepare("SELECT * FROM probes WHERE probe_key = ?");
-  const failuresOf = db.prepare("SELECT test_id AS testId, message FROM failures WHERE probe_id = ? ORDER BY test_id");
+  const failuresOf = db.prepare(
+    "SELECT test_id AS testId, message, file FROM failures WHERE probe_id = ? ORDER BY test_id",
+  );
+  const insertBomb = db.prepare(`
+    INSERT INTO bombs (id, shift_id, target_id, break_utc, status, bisect_1, dismiss_reason, created_at, updated_at)
+    VALUES (:id, :shift_id, :target_id, :break_utc, :status, :bisect_1, :dismiss_reason, :at, :at)
+    ON CONFLICT (target_id, break_utc) DO NOTHING`);
+  const bombAt = db.prepare("SELECT * FROM bombs WHERE target_id = ? AND break_utc = ?");
+  const insertBombTest = db.prepare("INSERT OR IGNORE INTO bomb_tests (bomb_id, test_id) VALUES (?, ?)");
+  const getBomb = db.prepare("SELECT * FROM bombs WHERE id = ?");
+  const bombsOfShift = db.prepare("SELECT * FROM bombs WHERE shift_id = ? ORDER BY break_utc, id");
+  const bombsOfTarget = db.prepare("SELECT * FROM bombs WHERE target_id = ? ORDER BY break_utc, id");
+  const testsOfBomb = db.prepare("SELECT test_id FROM bomb_tests WHERE bomb_id = ? ORDER BY test_id");
+  const covered = db.prepare(`
+    SELECT 1 FROM bombs b JOIN bomb_tests t ON t.bomb_id = b.id
+    WHERE b.target_id = :target AND t.test_id = :test AND (
+      (b.break_utc <= :at AND (b.end_utc IS NULL OR b.end_utc > :at))
+      OR (b.shift_id = :shift AND b.status = 'dismissed' AND b.dismiss_reason = :flaky))
+    LIMIT 1`);
+  const bombCounts = db.prepare(`
+    SELECT COALESCE(SUM(status = 'confirmed'), 0) AS confirmed, COALESCE(SUM(status = 'dismissed'), 0) AS dismissed
+    FROM bombs WHERE shift_id = ?`);
+  const filesOf = db.prepare(`
+    SELECT f.test_id AS testId, MAX(f.file) AS file FROM failures f JOIN probes p ON p.id = f.probe_id
+    WHERE p.target_id = ? AND f.file IS NOT NULL AND f.test_id IN (SELECT value FROM json_each(?))
+    GROUP BY f.test_id`);
+  const verdicts = db.prepare(`
+    SELECT p.at_utc AS atUtc, p.scope AS scope, EXISTS (
+      SELECT 1 FROM failures f WHERE f.probe_id = p.id AND f.test_id IN (SELECT value FROM json_each(?))) AS fails
+    FROM probes p WHERE p.target_id = ? AND p.tree_sha = ? AND p.status IN ('pass', 'fail') AND p.purpose <> 'bisect'
+    ORDER BY p.at_utc`);
+  const lastPlacebo = db.prepare(
+    "SELECT MAX(at_utc) AS at FROM probes WHERE target_id = ? AND purpose = 'placebo' AND status IN ('pass', 'fail')",
+  );
   const insertEvent = db.prepare(`
     INSERT INTO events (shift_id, at, level, kind, target_id, bomb_id, message, data_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -326,7 +459,7 @@ export function openLedger(file: string): Ledger {
           db.exec("ROLLBACK");
           return { inserted: false };
         }
-        for (const f of failures) insertFailure.run(probe.id, f.testId, f.message);
+        for (const f of failures) insertFailure.run(probe.id, f.testId, f.message, f.file ?? null);
         db.exec("COMMIT");
         return { inserted: true };
       } catch (error) {
@@ -424,6 +557,69 @@ export function openLedger(file: string): Ledger {
       removeProc.run(pgid);
     },
     listProcs: () => listProcs.all() as unknown as ProcRow[],
+    saveBomb: (b) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const { changes } = insertBomb.run({
+          id: bombId(b.targetId, b.breakUtc),
+          shift_id: b.shiftId,
+          target_id: b.targetId,
+          break_utc: b.breakUtc,
+          status: b.status,
+          bisect_1: b.bisect1 ?? null,
+          dismiss_reason: b.dismissReason ?? null,
+          at: b.at,
+        });
+        const bomb = bombAt.get(b.targetId, b.breakUtc) as unknown as BombRow;
+        for (const test of b.tests) insertBombTest.run(bomb.id, test);
+        db.exec("COMMIT");
+        return { bomb, created: changes > 0 };
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    updateBomb: (id, change, at) => {
+      const allowed = ["status", "end_utc", "bisect_1", "bisect_2", "dismiss_reason"];
+      for (const [column, value] of Object.entries(change)) {
+        if (!allowed.includes(column)) throw new Error(`Cannot update bombs.${column}`);
+        db.prepare(`UPDATE bombs SET ${column} = ?, updated_at = ? WHERE id = ?`).run(value ?? null, at, id);
+      }
+    },
+    getBomb: (id) => getBomb.get(id) as BombRow | undefined,
+    bombsOfShift: (shiftId) => bombsOfShift.all(shiftId) as unknown as BombRow[],
+    bombsOfTarget: (targetId) => bombsOfTarget.all(targetId) as unknown as BombRow[],
+    testsOfBomb: (id) => (testsOfBomb.all(id) as { test_id: string }[]).map((r) => r.test_id),
+    isCovered: (q) =>
+      covered.get({ target: q.targetId, test: q.testId, at: q.atUtc, shift: q.shiftId, flaky: FLAKY_REASON }) !==
+      undefined,
+    bombCounts: (shiftId) => {
+      const r = bombCounts.get(shiftId) as { confirmed: number; dismissed: number };
+      return { confirmed: r.confirmed, dismissed: r.dismissed };
+    },
+    filesOf: (targetId, testIds) =>
+      new Map(
+        (filesOf.all(targetId, JSON.stringify(testIds)) as { testId: string; file: string }[]).map((r) => [
+          r.testId,
+          r.file,
+        ]),
+      ),
+    knownVerdicts: (q) => {
+      const rows = verdicts.all(JSON.stringify(q.testIds), q.targetId, q.treeSha) as {
+        atUtc: string;
+        scope: string;
+        fails: number;
+      }[];
+      const needed = q.files ?? [];
+      const byInstant = new Map<string, boolean>();
+      for (const r of rows) {
+        const scope = r.scope === "" ? undefined : new Set(r.scope.split(","));
+        if (scope && (needed.length === 0 || needed.some((f) => !scope.has(f)))) continue;
+        byInstant.set(r.atUtc, (byInstant.get(r.atUtc) ?? false) || r.fails === 1);
+      }
+      return [...byInstant].map(([atUtc, fails]) => ({ atUtc, fails }));
+    },
+    lastPlacebo: (targetId) => (lastPlacebo.get(targetId) as { at: string | null }).at ?? undefined,
     close: () => db.close(),
   };
 }

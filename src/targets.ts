@@ -206,7 +206,7 @@ export function record(ledger: Ledger, req: ProbeRequest, result: ProbeResult, i
       started_at: result.startedAt,
       finished_at: result.finishedAt,
     },
-    result.failures.map((f) => ({ testId: f.testId, message: f.message })),
+    result.failures.map((f) => ({ testId: f.testId, message: f.message, file: f.file })),
   );
 }
 

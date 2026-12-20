@@ -25,7 +25,7 @@
       "allowScriptsReason": "Prisma and native dependencies fetch their engines in install scripts; this runs only at image build.",
       "test": "npx vitest run --reporter=junit --outputFile=$PD_JUNIT {files}",
       "testFiles": "",
-      "cpus": 2,
+      "cpus": 6,
       "memory": "4g",
       "timeoutSeconds": 600,
       "mirrorRepo": "ayushgade06/pd-harmonic-beacon-webapp",

@@ -6,7 +6,7 @@ import { type CrewDeps, type ProcFs, runShift, type Shared, type ShiftOptions, t
 import { type Ledger, openLedger } from "../src/ledger.js";
 import { attachEventLog } from "../src/nightlog.js";
 import type { ProbeRequest, ProbeResult } from "../src/probe.js";
-import { openQueue, type Queue } from "../src/queue.js";
+import { CREW_QUEUE_FILE, openQueue, type Queue } from "../src/queue.js";
 import { PortInUseError } from "../src/server.js";
 import type { PrepareOutcome } from "../src/targets.js";
 
@@ -61,6 +61,7 @@ export interface World {
   runs: string[][];
   signal: (() => void) | undefined;
   queue: Queue;
+  crewQueue: Queue;
   deps: CrewDeps;
   shift(o: Partial<ShiftOptions>, shared?: Shared): ReturnType<typeof runShift>;
   nightLog(shiftId: string): string;
@@ -92,6 +93,7 @@ export function world(o: WorldOptions = {}): World {
   attachEventLog(ledger, dataDir);
   const clock = { t: START };
   const queue = openQueue({ dataDir, tenants: ["gym", "other"], now: () => clock.t });
+  const crewQueue = openQueue({ dataDir, tenants: ["gym", "other"], now: () => clock.t, file: CREW_QUEUE_FILE });
   const w = {
     base,
     dataDir,
@@ -103,6 +105,7 @@ export function world(o: WorldOptions = {}): World {
     runs: [] as string[][],
     signal: undefined as (() => void) | undefined,
     queue,
+    crewQueue,
     stopFile: join(dataDir, "stop.request"),
   } as World;
   const deps: CrewDeps = {
@@ -132,6 +135,30 @@ export function world(o: WorldOptions = {}): World {
         sonar_key: null,
         excluded_tests_json: JSON.stringify(o.excluded ?? []),
       });
+      // One placebo at the start of the night, as `prepare` records them: the bisector's last resort for `lo`.
+      const placeboAt = new Date(START).toISOString().replace(".000Z", "Z");
+      ledger.recordProbe(
+        {
+          id: `placebo-${t.id}`,
+          probe_key: `${t.id}|tree|${placeboAt}|UTC||placebo`,
+          shift_id: "prepare",
+          target_id: t.id,
+          tree_sha: "tree",
+          at_utc: placeboAt,
+          purpose: "placebo",
+          scope: "",
+          repetition: 0,
+          status: "pass",
+          tests: 6,
+          failed: 0,
+          duration_ms: 1000,
+          clock_seen: placeboAt,
+          container_id: null,
+          started_at: placeboAt,
+          finished_at: placeboAt,
+        },
+        [],
+      );
       return { id: t.id, ok: true, treeSha: "tree", image: `postdated/${t.id}:tree` };
     },
     run:
@@ -159,7 +186,7 @@ export function world(o: WorldOptions = {}): World {
       if (o.portBusy) throw new PortInUseError(port);
       return { port, close: async () => {} };
     },
-    openQueue: () => ({ ...queue, close: () => {} }),
+    openQueue: (q) => ({ ...(q.file === CREW_QUEUE_FILE ? crewQueue : queue), close: () => {} }),
     out: (line) => w.out.push(line),
     timings: {
       heartbeatMs: 300_000,
@@ -177,6 +204,7 @@ export function world(o: WorldOptions = {}): World {
   w.nightLog = (shiftId) => readFileSync(join(dataDir, shiftId, "night-shift.log"), "utf8");
   w.close = () => {
     queue.close();
+    crewQueue.close();
     ledger.close();
     rmSync(base, { recursive: true, force: true });
   };

@@ -50,8 +50,24 @@ describe("openLedger", () => {
       (db.prepare("SELECT name FROM sqlite_master WHERE type = ? ORDER BY name").all(type) as { name: string }[])
         .map((r) => r.name)
         .filter((n) => !n.startsWith("sqlite_"));
-    expect(names("table")).toEqual(["events", "failures", "probes", "procs", "schedule", "shifts", "targets"]);
-    expect(names("index")).toEqual(["events_probe_key", "events_shift_id", "probes_shift_status", "probes_target_at"]);
+    expect(names("table")).toEqual([
+      "bomb_tests",
+      "bombs",
+      "events",
+      "failures",
+      "probes",
+      "procs",
+      "schedule",
+      "shifts",
+      "targets",
+    ]);
+    expect(names("index")).toEqual([
+      "bombs_status",
+      "events_probe_key",
+      "events_shift_id",
+      "probes_shift_status",
+      "probes_target_at",
+    ]);
     expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
@@ -96,7 +112,7 @@ describe("recordProbe", () => {
     expect(ledger.recordProbe(probe(), failures)).toEqual({ inserted: true });
     expect(ledger.recordProbe(probe({ id: "p2" }), failures)).toEqual({ inserted: false });
     expect(ledger.db.prepare("SELECT COUNT(*) AS n FROM probes").get()).toEqual({ n: 1 });
-    expect(ledger.failuresOf("p1")).toEqual(failures);
+    expect(ledger.failuresOf("p1")).toEqual(failures.map((f) => ({ file: null, ...f })));
     expect(ledger.failuresOf("p2")).toEqual([]);
     expect(ledger.findProbe(probe().probe_key)).toMatchObject({ id: "p1", status: "fail", tests: 6 });
   });

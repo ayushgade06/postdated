@@ -105,6 +105,8 @@ const limitsSchema = z.strictObject({
   maxChangedLines: z.number().int().positive().default(80),
   minFreeGb: z.number().nonnegative().default(3),
   workers: z.number().int().positive().max(32).default(2),
+  /** Real minutes between the first and the second bisect of a bomb. */
+  rebisectMinutes: z.number().nonnegative().max(1_440).default(10),
 });
 
 export const DEFAULT_PORT = 2027;

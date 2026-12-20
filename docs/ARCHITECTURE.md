@@ -47,6 +47,33 @@ written, both with the probe key in `data_json`.
   `probe.finish` (killed, then run again under the same key, or never again). The crash test allows at
   most one per worker per kill.
 
+## Bisect and confirm (the crew queue)
+
+A second Omega queue, `<dataDir>/omega-crew.sqlite` (Omega's event table name is fixed, so it needs its own
+file), holds the crew's steps, kind `crew`, same tenants. Workers lease from it first and from the sweep
+queue only when no crew step is ready, so bombs are pinned early in the night. `--until-done` waits for both
+queues, including crew steps whose `notBefore` is still ahead.
+
+- **Covered.** A failing test T of target X at instant t is covered when a bomb of X (any status) holds T,
+  broke at or before t and has not ended by t, or when T was dismissed as flaky in this shift. A sweep day
+  whose failing tests are all covered queues nothing.
+- **Sweep → recheck** (`<shift>|recheck|<target>|<day>`, high): the day is re-run up to 3 times, scoped to
+  the tests' files (the whole suite when a test has no file, as with Node 22's JUnit). A test that passes
+  once is flaky (a `dismissed` bomb, "passes on re-run"); the rest go to `bisect`.
+- **Bisect**: `lo` is the latest instant before the day where the ledger says none of the tests fail
+  (bisect probes are left out, so a replay asks the same instants), else the last placebo. On `found`, the
+  tests failing at the break form a `suspected` bomb (`b` + 6 hex of sha256(`<target>|<break>`)); the others
+  get another `bisect` from that second. A `rebisect` is queued with `notBefore` = now + `rebisectMinutes`.
+- **Rebisect** repeats the search with repetition 1 (nothing of the first is reused). Same second:
+  `confirmed`. Another second, or `hi` passing, or `lo` failing: `dismissed`. A file-age test fails relative
+  to the real clock, so its instant moves by the minutes between the two searches.
+- **End**: after confirmation, if a later decided day passes, `bisectEnd` finds `end_utc`; later failing
+  days are handed back to the rechecker (they were covered while the end was unknown).
+
+Each step queues the next one before it completes its own lease, then logs the handoff. Every crew probe
+is keyed like a sweep probe and checked in the ledger first, so a crash mid-bisect replays the recorded
+probes and runs only the missing ones. A void crew probe moves to the next repetition slot (+100).
+
 ## Why not Omega's workflow runner
 
 Omega also has durable workflows that record which steps finished. Using them would give two sources of
