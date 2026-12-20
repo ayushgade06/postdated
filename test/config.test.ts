@@ -47,6 +47,7 @@ describe("loadConfig", () => {
       maxChangedLines: 80,
       minFreeGb: 3,
       workers: 2,
+      rebisectMinutes: 10,
     });
     expect(config.port).toBe(2027);
     expect(config.targets.map((t) => [t.mirrorRepo, t.sonarKey])).toEqual([
