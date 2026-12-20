@@ -73,8 +73,10 @@ export function bisectKey(p: {
   day: string;
   lo?: string | undefined;
   tests: string[];
+  after?: string | undefined;
 }) {
-  return `${p.shiftId}|bisect|${p.targetId}|${p.day}|${p.lo ?? ""}|${testsHash(p.tests)}`;
+  const round = p.after ? `|after-${p.after}` : "";
+  return `${p.shiftId}|bisect|${p.targetId}|${p.day}|${p.lo ?? ""}|${testsHash(p.tests)}${round}`;
 }
 
 export function rebisectKey(shiftId: string, bombId: string): string {
@@ -435,7 +437,14 @@ async function end(ctx: CrewContext, p: Step<"end">, prep: Prepared, leaseId: st
     const open = uncovered(ctx.ledger, { shiftId: ctx.shiftId, targetId: p.targetId, atUtc }, failing);
     if (open.length === 0) continue;
     const day = atUtc.slice(0, 10);
-    const payload: Step<"recheck"> = { step: "recheck", shiftId: ctx.shiftId, targetId: p.targetId, day, tests: open };
+    const payload: Step<"recheck"> = {
+      step: "recheck",
+      shiftId: ctx.shiftId,
+      targetId: p.targetId,
+      day,
+      tests: open,
+      after: bomb.id,
+    };
     if (!ctx.crew.enqueueCrew(recheckKey(ctx.shiftId, p.targetId, day, bomb.id), payload, "high").deduped) handed++;
   }
   ctx.crew.complete(leaseId, { end: r.endUtc });

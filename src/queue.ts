@@ -40,7 +40,8 @@ const base = { shiftId: z.string().min(1), targetId: z.string().min(1) };
 
 /** One step of the crew: recheck a failing day, bisect it, bisect again later, find the end. */
 export const crewPayloadSchema = z.discriminatedUnion("step", [
-  z.strictObject({ step: z.literal("recheck"), ...base, day, tests }),
+  // `after`: the bomb whose end handed the day back; it keeps the keys of this round apart from the first one.
+  z.strictObject({ step: z.literal("recheck"), ...base, day, tests, after: z.string().min(1).optional() }),
   z.strictObject({
     step: z.literal("bisect"),
     ...base,
@@ -48,6 +49,7 @@ export const crewPayloadSchema = z.discriminatedUnion("step", [
     tests,
     hi: instant,
     lo: instant.optional(),
+    after: z.string().min(1).optional(),
   }),
   z.strictObject({ step: z.literal("rebisect"), ...base, bombId: z.string().min(1), lo: instant, hi: instant }),
   z.strictObject({ step: z.literal("end"), ...base, bombId: z.string().min(1) }),

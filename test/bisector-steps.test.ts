@@ -331,7 +331,7 @@ describe("end of an interval", () => {
       ),
     );
     expect(w.crewQueue.raw.list({ state: "queued" }).map((i) => i.payload)).toEqual([
-      { step: "recheck", shiftId: SHIFT, targetId: "gym", day: "2028-01-01", tests: ["t"] },
+      { step: "recheck", shiftId: SHIFT, targetId: "gym", day: "2028-01-01", tests: ["t"], after: bomb.id },
     ]);
   });
 

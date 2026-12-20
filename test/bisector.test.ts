@@ -176,6 +176,31 @@ describe("coverage", () => {
   });
 });
 
+describe("a test that breaks twice", () => {
+  it("pins the second break after the first one's end hands the later days back", async () => {
+    // Fails on 1-2 January and again from 8 January; the first bomb covers 8 January until its end is known.
+    const w = world({
+      probe: (req) =>
+        (req.atUtc >= "2027-01-01T00:00:00Z" && req.atUtc < "2027-01-03T00:00:00Z") ||
+        req.atUtc >= "2027-01-08T06:00:00Z"
+          ? failing(req, ["twice"])
+          : result(req),
+    });
+    const outcome = await w.shift({ days: 21, targets: ["gym"], workers: 2 });
+    const confirmed = w.ledger
+      .bombsOfShift(outcome.shiftId as string)
+      .filter((b) => b.status === "confirmed")
+      .map((b) => [b.break_utc, b.end_utc]);
+    expect(confirmed).toEqual([
+      ["2027-01-01T00:00:00Z", "2027-01-03T00:00:00Z"],
+      ["2027-01-08T06:00:00Z", null],
+    ]);
+    expect(bisectKey({ shiftId: "s", targetId: "g", day: "d", tests: ["a"], after: "b1" })).not.toBe(
+      bisectKey({ shiftId: "s", targetId: "g", day: "d", tests: ["a"] }),
+    );
+  });
+});
+
 describe("recheck", () => {
   it("dismisses a test that passes on any re-run as flaky and bisects the steady ones", async () => {
     let flakyRuns = 0;
