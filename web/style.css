@@ -193,7 +193,7 @@ code {
 
 .tonight {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 1rem 0;
   border-bottom: 1px solid var(--ink);
 }
@@ -218,6 +218,9 @@ code {
 }
 .tonight .needs dd {
   color: var(--red);
+}
+.tonight .alarm dd {
+  color: var(--pencil);
 }
 
 .state-line {
@@ -253,11 +256,18 @@ code {
 .months {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1.5rem 1.25rem;
+  gap: 3rem 1.25rem;
+  margin-top: 3rem;
 }
-.strip .months {
-  grid-template-columns: minmax(0, 1fr);
-  max-width: 24rem;
+.month-cell {
+  position: relative;
+}
+.month-cell .year-title {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  font-size: 2.2rem;
+  margin: 0 0 0.2rem;
 }
 @media (max-width: 1100px) {
   .months {
@@ -270,6 +280,10 @@ code {
   }
   .tonight {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tonight div:nth-child(odd) {
+    border-left: none;
+    padding-left: 0;
   }
 }
 
@@ -360,6 +374,21 @@ table.month td {
 .day.s-failed .mark,
 .day.s-fixed .mark {
   color: var(--red);
+}
+.day.s-false_alarm {
+  border-color: var(--pencil);
+  cursor: pointer;
+}
+.day.s-false_alarm .num {
+  color: var(--pencil);
+}
+.day.s-false_alarm .mark,
+.day.s-void .mark {
+  color: var(--ink);
+}
+.day.s-false_alarm .mark {
+  font-size: 1.7rem;
+  color: var(--pencil);
 }
 .day.s-void .mark {
   font-family: var(--type);
@@ -503,16 +532,32 @@ table.month td {
   grid-template-columns: repeat(12, minmax(0, 1fr));
   border: 1px solid var(--ink);
   margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
 }
-.weather div {
+.w-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   border-left: 1px solid var(--ink);
-  text-align: center;
   font-family: var(--type);
-  font-size: 0.75rem;
-  padding: 0.2rem 0;
+  font-size: 0.9rem;
+  padding: 0.3rem 0.1rem;
+  min-width: 0;
 }
-.weather div:first-child {
+.w-cell:first-child {
   border-left: none;
+}
+.weather .w-month {
+  color: var(--ink);
+}
+.weather .w-mark {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+.weather .w-word {
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 .weather .storm {
   color: var(--red);
@@ -520,8 +565,51 @@ table.month td {
 .weather .clear {
   color: var(--blue);
 }
+.weather .false-alarm,
 .weather .off {
   color: var(--pencil);
+}
+@media (max-width: 760px) {
+  .weather {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .w-cell:nth-child(7) {
+    border-left: none;
+  }
+  .w-cell:nth-child(n + 7) {
+    border-top: 1px solid var(--ink);
+  }
+}
+.weather-legend {
+  font-family: var(--type);
+  font-size: 0.85rem;
+  margin: 0 0 1rem;
+}
+.nowrap {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.needs-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.needs-item {
+  border-bottom: 1px solid var(--ink);
+  padding: 0.3rem 0;
+}
+.needs-item > p {
+  margin: 0 0 0.2rem;
+}
+.needs-head {
+  font-family: var(--type);
+  font-size: 0.9rem;
+}
+table.plug th {
+  width: 50%;
+}
+.plug-bad {
+  color: var(--red);
 }
 table.plain {
   border-collapse: collapse;
@@ -539,6 +627,7 @@ table.plain td {
 table.plain th {
   font-family: var(--type);
   font-weight: 400;
+  overflow-wrap: normal;
 }
 .corrections li {
   margin-bottom: 0.25rem;

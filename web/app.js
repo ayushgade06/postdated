@@ -1,7 +1,7 @@
 // Postdated's page: no framework, no build step, no outside requests.
 // The pure helpers at the top are exported and unit-tested; the DOM part runs only in a browser.
 
-export const STATES = ["not_tested", "running", "passed", "failed", "fixed", "void"];
+export const STATES = ["not_tested", "running", "passed", "failed", "fixed", "false_alarm", "void"];
 
 const MONTHS = [
   "January",
@@ -78,6 +78,21 @@ export function calendarPlan(firstDay, lastDay) {
   return { strip, years };
 }
 
+/**
+ * The months shown for `year`, in one continuous grid: for the first year, the strip's months come first, so
+ * a partial month takes one cell like the others. `heading` marks the first month of each year.
+ */
+export function calendarMonths(plan, year) {
+  const months = [];
+  if (year === plan.years[0]) {
+    for (const m of new Set(plan.strip.map((d) => d.slice(0, 7)))) {
+      months.push({ year: Number(m.slice(0, 4)), month: Number(m.slice(5)) });
+    }
+  }
+  for (let m = 1; m <= 12; m++) months.push({ year, month: m });
+  return months.map((m, i) => ({ ...m, heading: i === 0 || months[i - 1].year !== m.year }));
+}
+
 /** Where a key moves the focus from `day`, kept inside the window; undefined for other keys. */
 export function moveDay(day, key, firstDay, lastDay) {
   const moves = {
@@ -106,6 +121,7 @@ const STATE_WORDS = {
   passed: "passed",
   failed: "failed",
   fixed: "failed, fixed",
+  false_alarm: "fails only on a dismissed false alarm",
   void: "no verdict",
 };
 
@@ -117,6 +133,10 @@ export function dayView(entry) {
   if (state === "passed") view.mark = "tick";
   if (state === "running") view.mark = "dash";
   if (state === "void") view.mark = "question";
+  if (state === "false_alarm") {
+    view.mark = "tilde";
+    view.opens = Boolean(entry.bombIds?.length);
+  }
   if (state === "failed" || state === "fixed") {
     view.mark = "cross";
     view.count = failing > 0 ? String(failing) : "";
@@ -136,6 +156,7 @@ export function dayLabel(day, entry) {
   const parts = [longDate(day), STATE_WORDS[view.state]];
   if (view.state === "void" && entry?.flaky) parts[1] = "flaky, dismissed";
   if (view.mark === "cross" && entry.failedTests > 0) parts.push(testsWord(entry.failedTests));
+  if (view.state === "failed" && entry.fixedTests > 0) parts.push(`${count(entry.fixedTests)} already fixed`);
   if (view.opens) parts.push("opens the bomb page");
   return parts.join(", ");
 }
@@ -152,13 +173,14 @@ export function headerLine(shift) {
   return `Shift ${shift.startedAt.slice(0, 10)} · ${count(shift.sweep.decided)} of ${count(shift.sweep.planned)} probes · ${count(shift.repeated)} repeated · ${restarts}`;
 }
 
-/** Tonight's four numbers. */
-export function tonightNumbers(shift, bombs) {
+/** Tonight's numbers; days that fail only on a dismissed false alarm are counted apart. */
+export function tonightNumbers(shift, bombs, days = []) {
   const real = bombs.filter((b) => b.status !== "dismissed" && b.status !== "suspected");
   return {
     decided: shift.sweep.decided,
     confirmed: real.length,
     fixed: bombs.filter((b) => b.status === "merged").length,
+    falseAlarm: days.filter((d) => d.state === "false_alarm").length,
     needsYou: bombs.filter((b) => b.status === "needs_human" || b.status === "parked").length,
   };
 }
@@ -198,19 +220,72 @@ export function numbersText(facts) {
   const bombs = Object.entries(facts.bombs ?? {})
     .filter(([s]) => s !== "dismissed")
     .reduce((sum, [, n]) => sum + n, 0);
+  const kept = facts.days.kept ?? 0;
+  const split = kept > 0 ? ` (${count(facts.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
+  const alarms = facts.days.falseAlarm ? ` · ${plural(facts.days.falseAlarm, "false-alarm day")}` : "";
   return (
-    `${plural(facts.probes, "probe")} · ${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided · ` +
+    `${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided${split} · ` +
+    `${plural(facts.probes, "probe")} run this shift${alarms} · ` +
     `${plural(bombs, "bomb")} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
     `${count(facts.repeated)} repeated probes`
   );
 }
 
-/** One weather cell: off (outside the window), clear, or a storm on its first break day. */
+/** One weather cell: a mark and a word under it. Off (outside the window), clear, false alarm, or a storm. */
 export function weatherCell(m) {
   const short = monthName(Number(m.month.slice(5))).slice(0, 3);
-  if (!m.inWindow) return { short, kind: "off", text: "not in window" };
-  if (!m.firstBreak) return { short, kind: "clear", text: "clear" };
-  return { short, kind: "storm", text: `storm ${Number(m.firstBreak.slice(8))}` };
+  if (!m.inWindow) return { short, kind: "off", mark: "–", text: "–", label: "not in the window" };
+  if (m.firstBreak) {
+    const day = Number(m.firstBreak.slice(8));
+    return { short, kind: "storm", mark: "☂", text: `from ${day}`, label: `storm from the ${day}` };
+  }
+  if (m.falseAlarm) return { short, kind: "false-alarm", mark: "~", text: "alarm", label: "false alarm only" };
+  return { short, kind: "clear", mark: "☀", text: "clear", label: "clear" };
+}
+
+/** `pull request #2` from its URL; `pull request` when it has no number. */
+export function pullText(url) {
+  const n = /\/pull\/(\d+)\/?$/.exec(url ?? "")?.[1];
+  return n ? `pull request #${n}` : "pull request";
+}
+
+/** A text cut at raw pull request URLs: strings, and `{ url, text }` for each link. */
+export function linkParts(text) {
+  const out = [];
+  const re = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+  let last = 0;
+  for (const m of (text ?? "").matchAll(re)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push({ url: m[0], text: pullText(m[0]) });
+    last = m.index + m[0].length;
+  }
+  if (last < (text ?? "").length) out.push(text.slice(last));
+  return out;
+}
+
+/** `3.25 h`. */
+function hoursText(h) {
+  return `${Number(h).toFixed(2)} h`;
+}
+
+/** The Plug test rows: what a judge checks first. `repeated` must read 0. */
+export function plugRows(plug) {
+  if (!plug) return [];
+  const quiet = plug.quiet
+    ? `${hoursText(plug.quiet.hours)}, ${plug.quiet.startAt.replace("T", " ").slice(0, 16)} to ${plug.quiet.endAt.replace("T", " ").slice(0, 16)} UTC`
+    : "none recorded";
+  const crashes = plug.restarts - (plug.afterStop ?? 0);
+  return [
+    [
+      "Restarts",
+      `${count(plug.restarts)} (${count(crashes)} after a crash, ${count(plug.afterStop ?? 0)} after a stop)`,
+    ],
+    ["Probes interrupted and run again", count(plug.interrupted)],
+    ["Probes repeated (must read 0)", count(plug.repeated)],
+    ["Days kept across restarts", count(plug.kept)],
+    ["Longest quiet stretch", quiet],
+    ["Heartbeat gaps over 10 min", count(plug.heartbeatGaps)],
+  ];
 }
 
 /** `Monday 22 December 2026, 07:00` in the reader's time. */
@@ -390,12 +465,14 @@ function dayButton(day, entry, inWindow, tabbable) {
       class: `day s-${view.state}${sunday ? " sun" : ""}`,
       "data-date": day,
       "aria-label": dayLabel(day, entry),
+      title: view.state === "false_alarm" ? dayLabel(day, entry) : undefined,
       tabindex: tabbable ? "0" : "-1",
     },
     h("span", { class: "num", "aria-hidden": "true" }, d),
   );
   if (view.mark === "tick" || view.mark === "cross") button.append(markSvg(view.mark));
   if (view.mark === "question") button.append(h("span", { class: "mark", "aria-hidden": "true" }, "?"));
+  if (view.mark === "tilde") button.append(h("span", { class: "mark", "aria-hidden": "true" }, "~"));
   if (view.count) button.append(h("span", { class: "count", "aria-hidden": "true" }, view.count));
   if (view.stamp) button.append(h("span", { class: "stamp", "aria-hidden": "true" }, "FIXED"));
   return button;
@@ -433,11 +510,6 @@ function monthTable(year, month, byDate, w) {
   return table;
 }
 
-function stripTables(days, byDate, w) {
-  const months = [...new Set(days.map((d) => d.slice(0, 7)))];
-  return months.map((m) => monthTable(Number(m.slice(0, 4)), Number(m.slice(5)), byDate, w));
-}
-
 function renderCalendar() {
   const holder = document.getElementById("calendar");
   if (!holder) return;
@@ -452,15 +524,6 @@ function renderCalendar() {
     app.focus = inside(first) ? first : w.firstDay;
   }
   const parts = [];
-  if (plan.strip.length > 0 && app.year === plan.years[0]) {
-    parts.push(
-      h(
-        "section",
-        { class: "strip", "aria-label": `The rest of ${plan.strip[0].slice(0, 4)}` },
-        h("div", { class: "months" }, stripTables(plan.strip, byDate, w)),
-      ),
-    );
-  }
   if (plan.years.length > 1) {
     parts.push(
       h(
@@ -484,9 +547,18 @@ function renderCalendar() {
       ),
     );
   }
-  parts.push(h("h2", { class: "year-title" }, app.year));
+  // One continuous grid: a partial first month takes one cell, and each year's heading sits over its first month.
   const months = h("div", { class: "months" });
-  for (let m = 1; m <= 12; m++) months.append(monthTable(app.year, m, byDate, w));
+  for (const m of calendarMonths(plan, app.year)) {
+    months.append(
+      h(
+        "div",
+        { class: "month-cell" },
+        m.heading ? h("h2", { class: "year-title" }, m.year) : null,
+        monthTable(m.year, m.month, byDate, w),
+      ),
+    );
+  }
   parts.push(months);
   holder.replaceChildren(...parts);
 }
@@ -537,12 +609,13 @@ async function loadDays() {
 function renderTonight() {
   const holder = document.getElementById("tonight");
   if (!holder || !app.shift) return;
-  const n = tonightNumbers(app.shift, app.bombs);
+  const n = tonightNumbers(app.shift, app.bombs, app.days);
   const item = (label, value, cls) => h("div", { class: cls }, h("dt", {}, label), h("dd", {}, count(value)));
   holder.replaceChildren(
     item("Days decided", n.decided),
     item("Bombs confirmed", n.confirmed),
     item("Fixed", n.fixed),
+    item("False-alarm days", n.falseAlarm, "alarm"),
     item("Needs you", n.needsYou, "needs"),
   );
 }
@@ -569,6 +642,7 @@ function tabs(targets) {
     }
     try {
       await loadDays();
+      renderTonight();
       renderCalendar();
       renderMessage();
     } catch (error) {
@@ -705,6 +779,7 @@ async function renderMap() {
       h("li", {}, "Blue tick: passed"),
       h("li", {}, "Red cross and count: failed"),
       h("li", {}, "Blue FIXED stamp over the cross: fixed"),
+      h("li", {}, "Grey ~: fails only on a dismissed false alarm"),
       h("li", {}, "?: no verdict, or flaky"),
     ),
     h("p", { class: "ticker", id: "ticker", "aria-hidden": "true" }, "Waiting for the night's first line."),
@@ -779,6 +854,11 @@ function bombLink(id, text = id) {
   return h("a", { href: `bombs/${id}/` }, text);
 }
 
+/** A text with each raw pull request URL as a short link (`pull request #2`). */
+function linked(text) {
+  return linkParts(text).map((p) => (typeof p === "string" ? p : h("a", { href: p.url }, p.text)));
+}
+
 async function renderReport() {
   markNav("report");
   if (!app.shift)
@@ -798,27 +878,55 @@ async function renderReport() {
   }
   const f = r.facts;
   const weather = h(
-    "div",
-    { class: "weather", role: "list", "aria-label": `Weather for ${f.weather.year}` },
+    "ol",
+    { class: "weather", "aria-label": `Weather for ${f.weather.year}` },
     f.weather.months.map((m) => {
       const c = weatherCell(m);
-      return h("div", { role: "listitem", class: c.kind }, h("strong", {}, c.short), h("br"), c.text);
+      return h(
+        "li",
+        { class: `w-cell ${c.kind}`, title: `${monthName(Number(m.month.slice(5)))}: ${c.label}` },
+        h("span", { class: "w-month" }, c.short),
+        h("span", { class: "w-mark", "aria-hidden": "true" }, c.mark),
+        h("span", { class: "w-word", "aria-hidden": "true" }, c.text),
+        h("span", { class: "visually-hidden" }, `: ${c.label}`),
+      );
     }),
   );
+  const legend = h(
+    "p",
+    { class: "weather-legend", "aria-hidden": "true" },
+    "☂ storm from that day · ~ false alarm only · ☀ clear · – not in the window",
+  );
+  const pullLink = (url, n) => h("a", { href: url }, n ? `pull request #${n}` : pullText(url));
   const fixed = f.merged.length
     ? plainTable(
         ["Target", "Break instant", "Link"],
         f.merged.map((m) => [
           m.target,
-          m.breakUtc,
-          m.pullRequest ? h("a", { href: m.pullRequest }, "pull request") : bombLink(m.bombId),
+          h("span", { class: "nowrap" }, m.breakUtc),
+          m.pullRequest ? pullLink(m.pullRequest, m.pullNumber) : bombLink(m.bombId),
         ]),
       )
     : h("p", {}, "Nothing was merged tonight.");
   const needs = f.needsYou.length
-    ? plainTable(
-        ["Bomb", "Target", "Break instant", "Next step"],
-        f.needsYou.map((n) => [bombLink(n.bombId), n.target, n.breakUtc, n.nextStep]),
+    ? h(
+        "ul",
+        { class: "needs-list" },
+        f.needsYou.map((n) =>
+          h(
+            "li",
+            { class: "needs-item" },
+            h(
+              "p",
+              { class: "needs-head" },
+              h("strong", {}, bombLink(n.bombId)),
+              ` · ${n.target} · `,
+              h("span", { class: "nowrap" }, n.breakUtc),
+            ),
+            h("p", {}, linked(n.nextStep)),
+            n.pullRequest ? h("p", {}, pullLink(n.pullRequest, n.pullNumber)) : null,
+          ),
+        ),
       )
     : h("p", {}, "Nothing needs you.");
   const corrections = f.corrections.length
@@ -840,11 +948,11 @@ async function renderReport() {
         h("p", { class: "paper-delivered" }, `Delivered ${deliveredText(r.deliveredAt)} · shift ${r.shiftId}`),
       ),
       h("h1", {}, r.headline),
-      h("p", { class: "lead" }, r.lead),
+      h("p", { class: "lead" }, linked(r.lead)),
+      section("The weather", h("p", {}, r.weatherLine), weather, legend),
       h(
         "div",
         { class: "columns" },
-        section("The weather", h("p", {}, r.weatherLine), weather),
         section("Fixed overnight", fixed),
         section("Needs you", needs),
         section("Corrections", corrections),
@@ -970,32 +1078,83 @@ function copyButton(command) {
   );
 }
 
-function proofTable(title, answer, notYet) {
-  if (!answer || answer.status === "not_run" || !answer.items?.length) return section(title, h("p", {}, notYet));
+function plugSection(plug) {
+  if (!plug) return section("Plug test", h("p", {}, "No shift has run yet, so there is nothing to check."));
   return section(
-    title,
-    plainTable(
-      ["Check", "Result", "Command"],
-      answer.items.map((i) => [
-        i.label ?? "",
-        i.result ?? "",
-        h("span", {}, h("code", {}, i.command ?? ""), " ", copyButton(i.command ?? "")),
-      ]),
+    "Plug test",
+    h("p", {}, "From the ledger's events: what happened when the crew was stopped or lost power."),
+    h(
+      "table",
+      { class: "plain plug" },
+      h(
+        "tbody",
+        {},
+        plugRows(plug).map(([k, v]) =>
+          h(
+            "tr",
+            { class: k.startsWith("Probes repeated") && plug.repeated !== 0 ? "plug-bad" : undefined },
+            h("th", { scope: "row" }, k),
+            h("td", {}, v),
+          ),
+        ),
+      ),
     ),
   );
 }
 
+function forecastSection(forecast) {
+  const items = forecast?.items ?? [];
+  const planted = forecast?.planted ?? [];
+  const body = [
+    h(
+      "p",
+      {},
+      "Every confirmed bomb on a real project. Once its instant has passed, run the command in a checkout of the pinned commit, with a normal clock: the tests fail.",
+    ),
+  ];
+  body.push(
+    items.length
+      ? plainTable(
+          ["Target", "Pinned commit", "Break instant", "Failing tests", "Check after the instant"],
+          items.map((i) => [
+            i.target,
+            h("code", {}, (i.commit ?? "unknown").slice(0, 12)),
+            h("span", { class: "nowrap" }, i.breakUtc),
+            count(i.failingTests),
+            h("span", {}, h("code", {}, i.command), " ", copyButton(i.command)),
+          ]),
+        )
+      : h("p", {}, "No confirmed bomb on a real project yet: nothing to forecast."),
+  );
+  if (planted.length) {
+    body.push(
+      h(
+        "p",
+        { class: "byline" },
+        `Left out: ${planted.length} ${planted.length === 1 ? "bomb" : "bombs"} on planted samples (${[...new Set(planted.map((p) => p.target))].join(", ")}), put there on purpose to show the crew at work.`,
+      ),
+    );
+  }
+  return section("Forecast", ...body);
+}
+
+/** The trace's rows: sweep probes come grouped per target from the API, so the agents stay in view. */
+function traceRows(steps) {
+  return steps.map((s) => [
+    clock(s.at),
+    s.agent,
+    s.subject,
+    s.outcome,
+    durationText(s.durationMs),
+    s.tokens === null ? "–" : count(s.tokens),
+    s.costUsd === null ? "–" : `$${s.costUsd.toFixed(4)}`,
+  ]);
+}
+
 async function renderProof() {
   markNav("proof");
-  const [backtest, forecast] = await Promise.all([
-    api("api/backtest").catch(() => undefined),
-    api("api/forecast").catch(() => undefined),
-  ]);
-  const parts = [
-    h("h1", { class: "year-title" }, "Proof"),
-    proofTable("Backtest", backtest, "The backtest has not been run yet."),
-    proofTable("Sealed forecast", forecast, "The sealed forecast has not been run yet."),
-  ];
+  const forecast = await api("api/forecast").catch(() => undefined);
+  const parts = [h("h1", { class: "year-title" }, "Proof"), plugSection(app.shift?.plug), forecastSection(forecast)];
   if (!app.shift) {
     parts.push(section("Agent trace", h("p", {}, "No shift has run yet, so there is no trace.")));
     return show(...parts);
@@ -1015,15 +1174,7 @@ async function renderProof() {
       trace.steps.length
         ? plainTable(
             ["Time", "Agent", "Bomb or target", "Outcome", "Duration", "Tokens", "Cost"],
-            trace.steps.map((s) => [
-              clock(s.at),
-              s.agent,
-              s.subject,
-              s.outcome,
-              durationText(s.durationMs),
-              s.tokens === null ? "–" : count(s.tokens),
-              s.costUsd === null ? "–" : `$${s.costUsd.toFixed(4)}`,
-            ]),
+            traceRows(trace.steps),
           )
         : h("p", {}, "No agent step was traced in this shift."),
       h(
