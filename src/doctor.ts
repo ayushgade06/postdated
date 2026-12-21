@@ -96,7 +96,7 @@ export async function checkDenyList(deps: DoctorDeps, tirion = "tirion"): Promis
 
 export async function checkTirionSignIn(deps: DoctorDeps, tirion = "tirion"): Promise<Check> {
   const result = await deps.run(tirion, ["auth", "status"]);
-  const row = result.stdout.split("\n").find((l) => /✓\s+ok/.test(l));
+  const row = result.stdout.split("\n").find((l) => /(?:✓|\+)\s+ok\b/.test(l));
   return row
     ? { name: "tirion sign-in", ok: true, detail: `signed in (${row.trim().split(/\s+/)[0]})` }
     : { name: "tirion sign-in", ok: false, detail: "no provider signed in: run tirion auth login" };
