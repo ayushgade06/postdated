@@ -69,8 +69,18 @@ function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number } = {})
   const tasks: string[] = [];
   const gh = fakeGh(REPO);
   let mirror = "";
+  // Real git processes take real time, and more of it under load. The fake clock must not run on while one is
+  // in flight: other workers' idle sleeps would carry the night past its hours before the merge.
+  let busy = 0;
   const run: RunFn = async (command, args, options) => {
-    if (command === "git") return realSpawn(command, args, options).done;
+    if (command === "git") {
+      busy++;
+      try {
+        return await realSpawn(command, args, options).done;
+      } finally {
+        busy--;
+      }
+    }
     if (command === "gh") return gh.run(args, options?.input);
     return { code: args[0] === "build" ? (o.dockerBuild ?? 0) : 0, stdout: "", stderr: "build failed" };
   };
@@ -107,7 +117,7 @@ function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number } = {})
   mirror = makeMirror(w.base);
   execFileSync("git", ["-C", mirror, "config", "receive.denyCurrentBranch", "updateInstead"]);
   w.deps.sleep = async (ms) => {
-    w.clock.t += Math.min(ms, 60_000);
+    if (busy === 0) w.clock.t += Math.min(ms, 60_000);
     await new Promise((done) => setTimeout(done, 2));
   };
   const bombsOnMain = () =>
