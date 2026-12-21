@@ -53,6 +53,7 @@ export interface MergedFact {
   tests: string[];
   cause: string | null;
   pullRequest: string | null;
+  pullNumber: number | null;
 }
 
 export interface NeedsYouFact {
@@ -61,6 +62,8 @@ export interface NeedsYouFact {
   breakUtc: string;
   status: string;
   nextStep: string;
+  pullRequest: string | null;
+  pullNumber: number | null;
 }
 
 export interface WeatherMonth {
@@ -69,6 +72,8 @@ export interface WeatherMonth {
   inWindow: boolean;
   /** The first day of the month that failed on any target, or null: clear. */
   firstBreak: string | null;
+  /** True when a day of the month failed only on a dismissed false alarm (not a storm). */
+  falseAlarm?: boolean;
 }
 
 export interface ReportFacts {
@@ -78,7 +83,19 @@ export interface ReportFacts {
   endedAt: string | null;
   targets: string[];
   window: { firstDay: string; lastDay: string; days: number };
-  days: { total: number; decided: number; void: number; failing: number; neverDecided: number };
+  days: {
+    total: number;
+    decided: number;
+    void: number;
+    /** Target days that fail on a live bomb (false alarms counted apart). */
+    failing: number;
+    /** Target days that fail only on dismissed false alarms. */
+    falseAlarm: number;
+    neverDecided: number;
+    /** Decided target days this shift kept from an earlier one, and the rest: run tonight. */
+    kept: number;
+    runTonight: number;
+  };
   probes: number;
   restarts: number;
   restartTimes: string[];
@@ -112,6 +129,12 @@ export function calendarYear(firstDay: string, lastDay: string): number {
   return `${start + 1}-01-01` <= lastDay ? start + 1 : start;
 }
 
+/** `pull request #2` from its URL; `the pull request` when the URL has no number. */
+export function pullText(url: string): string {
+  const n = /\/pull\/(\d+)\/?$/.exec(url)?.[1];
+  return n ? `pull request #${n}` : "the pull request";
+}
+
 export function nextStepFor(
   bomb: { id: string; status: string; dismiss_reason: string | null },
   pullUrl: string | null,
@@ -119,7 +142,7 @@ export function nextStepFor(
 ): string {
   if (bomb.status === "needs_human") {
     return pullUrl
-      ? `Review ${pullUrl} and merge or close it: the fix changes product code.`
+      ? `Review ${pullText(pullUrl)} and merge or close it: the fix changes product code.`
       : `Run postdated ship --bomb ${bomb.id} and review the pull request it opens.`;
   }
   if (bomb.dismiss_reason === NO_MODEL_KEY) return `Set ${keyName(model)} and run postdated fix --bomb ${bomb.id}.`;
@@ -130,6 +153,14 @@ export function nextStepFor(
 }
 
 const TIRION_LIMIT = /limit/i;
+
+/** `G3: why`, with the gate id once however often the detail already repeats it (`G3 G3: why`, `G3: G3: why`). */
+export function gateReason(checkId: string, detail: string | null): string {
+  let rest = (detail ?? "").trim();
+  const lead = new RegExp(`^${checkId}\\b\\s*:?\\s*`);
+  while (lead.test(rest)) rest = rest.replace(lead, "");
+  return rest ? `${checkId}: ${rest}` : checkId;
+}
 
 /** Everything the report says, read from the ledger only: no clock, no model. */
 export function reportFacts(ledger: Ledger, shiftId: string, model: string): ReportFacts {
@@ -170,10 +201,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       const gates = ledger.gatesOf(a.id);
       const failed = gates.filter((g) => g.result === "fail");
       if (failed.length > 0) {
-        const why = failed.map((g) => {
-          const detail = g.detail ?? "";
-          return detail.startsWith(`${g.check_id}:`) ? detail : `${g.check_id}: ${detail}`.replace(/: $/, "");
-        });
+        const why = failed.map((g) => gateReason(g.check_id, g.detail));
         corrections.push(`Try ${a.number} for ${b.id} was rejected: ${why.join("; ")}.`);
       } else if (a.outcome === "failed" || a.outcome === "error") {
         const what = a.reason && TIRION_LIMIT.test(a.reason) ? "Tirion hit a limit on" : "No fix came from";
@@ -195,23 +223,32 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
 
   const merged: MergedFact[] = bombs
     .filter((b) => b.status === "merged")
-    .map((b) => ({
-      bombId: b.id,
-      target: b.target_id,
-      breakUtc: b.break_utc,
-      tests: ledger.testsOfBomb(b.id),
-      cause: b.root_cause,
-      pullRequest: ledger.pullOfBomb(b.id)?.url ?? null,
-    }));
+    .map((b) => {
+      const pull = ledger.pullOfBomb(b.id);
+      return {
+        bombId: b.id,
+        target: b.target_id,
+        breakUtc: b.break_utc,
+        tests: ledger.testsOfBomb(b.id),
+        cause: b.root_cause,
+        pullRequest: pull?.url ?? null,
+        pullNumber: pull?.number ?? null,
+      };
+    });
   const needsYou: NeedsYouFact[] = bombs
     .filter((b) => b.status === "needs_human" || b.status === "parked")
-    .map((b) => ({
-      bombId: b.id,
-      target: b.target_id,
-      breakUtc: b.break_utc,
-      status: b.status,
-      nextStep: nextStepFor(b, ledger.pullOfBomb(b.id)?.url ?? null, model),
-    }));
+    .map((b) => {
+      const pull = ledger.pullOfBomb(b.id);
+      return {
+        bombId: b.id,
+        target: b.target_id,
+        breakUtc: b.break_utc,
+        status: b.status,
+        nextStep: nextStepFor(b, pull?.url ?? null, model),
+        pullRequest: pull?.url ?? null,
+        pullNumber: pull?.number ?? null,
+      };
+    });
   const open = bombs
     .filter((b) => !["merged", "dismissed", "suspected"].includes(b.status))
     .map((b) => ({ bombId: b.id, target: b.target_id, breakUtc: b.break_utc, tests: ledger.testsOfBomb(b.id).length }));
@@ -222,8 +259,13 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     const month = `${year}-${String(i + 1).padStart(2, "0")}`;
     const days = all.filter((d) => d.date.startsWith(month));
     const storm = days.find((d) => d.state === "failed" || d.state === "fixed");
-    return { month, inWindow: days.length > 0, firstBreak: storm?.date ?? null };
+    const falseAlarm = days.some((d) => d.state === "false_alarm");
+    return { month, inWindow: days.length > 0, firstBreak: storm?.date ?? null, ...(falseAlarm ? { falseAlarm } : {}) };
   });
+  const falseAlarm = [...perTarget.values()].reduce(
+    (sum, days) => sum + days.filter((d) => d.state === "false_alarm").length,
+    0,
+  );
 
   const byStatus: Record<string, number> = {};
   for (const b of bombs) byStatus[b.status] = (byStatus[b.status] ?? 0) + 1;
@@ -234,7 +276,16 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     endedAt: shift.ended_at,
     targets: w.targets,
     window: { firstDay: w.firstDay, lastDay: w.lastDay, days: w.days },
-    days: { total, decided: stats.decided, void: stats.void, failing: stats.failing, neverDecided },
+    days: {
+      total,
+      decided: stats.decided,
+      void: stats.void,
+      failing: Math.max(0, stats.failing - falseAlarm),
+      falseAlarm,
+      neverDecided,
+      kept: Math.min(stats.kept, stats.decided),
+      runTonight: Math.max(0, stats.decided - stats.kept),
+    },
     probes: probeCount(ledger, shiftId),
     restarts: shift.restarts,
     restartTimes: restarts,
@@ -358,7 +409,13 @@ export function templateText(facts: ReportFacts): { headline: string; lead: stri
   if (worst) {
     const tests = `${worst.tests.length} ${worst.tests.length === 1 ? "test" : "tests"}`;
     const cause = worst.cause ? ` ${firstSentence(worst.cause)}` : "";
-    const fix = worst.pullRequest ? ` The fix was merged: ${worst.pullRequest}.` : " The fix was merged.";
+    const pr =
+      worst.pullNumber !== null && worst.pullNumber !== undefined
+        ? `pull request #${worst.pullNumber}`
+        : worst.pullRequest
+          ? pullText(worst.pullRequest)
+          : undefined;
+    const fix = pr ? ` The fix was merged in ${pr}.` : " The fix was merged.";
     const head = `At ${instantText(worst.breakUtc)}, ${tests} of ${worst.target} would have started to fail.`;
     return {
       headline: `${worst.target} would have failed on ${dayText(worst.breakUtc)}. Fixed overnight.`,
@@ -497,12 +554,32 @@ export async function runEditor(ctx: EditorContext, facts: ReportFacts, deps: De
 }
 
 /** The Editor's text if it holds (word limits, every number in the facts), else the template and why. */
+/** The source line under the numbers: who wrote the headline and lead. */
+export function writerNoteFor(writer: "editor" | "template", detail: string): string {
+  return writer === "editor"
+    ? `Written by the Editor (model ${detail}); every number checked against the ledger.`
+    : `Written from the template because ${detail}.`;
+}
+
+/** A note in an older wording (`Template (why).`, `Written by the Editor (a model)…`) in today's words. */
+export function currentNote(note: string, writer: "editor" | "template", model: string): string {
+  if (writer === "editor")
+    return note.startsWith("Written by the Editor (model ") ? note : writerNoteFor("editor", model);
+  const old = /^Template \((.*)\)\.?$/.exec(note);
+  return old ? writerNoteFor("template", old[1] as string) : note;
+}
+
 export function chooseText(
   facts: ReportFacts,
   outcome: EditorOutcome,
+  model = "unknown",
 ): { headline: string; lead: string; writer: "editor" | "template"; note: string } {
   const template = templateText(facts);
-  const fallback = (why: string) => ({ ...template, writer: "template" as const, note: `Template (${why}).` });
+  const fallback = (why: string) => ({
+    ...template,
+    writer: "template" as const,
+    note: writerNoteFor("template", why),
+  });
   if (outcome.kind === "skipped") return fallback(outcome.reason);
   if (wordCount(outcome.headline) > HEADLINE_WORDS)
     return fallback(`the Editor's headline was over ${HEADLINE_WORDS} words`);
@@ -514,7 +591,7 @@ export function chooseText(
     headline: outcome.headline,
     lead: outcome.lead,
     writer: "editor",
-    note: "Written by the Editor (a model); every number checked against the ledger.",
+    note: writerNoteFor("editor", model),
   };
 }
 
@@ -545,8 +622,8 @@ export function weatherLine(facts: ReportFacts): string {
   return `Clear until ${dayText(before).replace(/ \d{4}$/, "")}, then red.`;
 }
 
-export function buildReport(facts: ReportFacts, outcome: EditorOutcome, deliveredAt: string): Report {
-  const text = chooseText(facts, outcome);
+export function buildReport(facts: ReportFacts, outcome: EditorOutcome, deliveredAt: string, model?: string): Report {
+  const text = chooseText(facts, outcome, model);
   return {
     masthead: MASTHEAD_DATE,
     deliveredAt,
@@ -565,32 +642,51 @@ export function buildReport(facts: ReportFacts, outcome: EditorOutcome, delivere
 
 const MONTH_SHORT = MONTHS.map((m) => m.slice(0, 3));
 
+/** The weather marks: one per month, said again in the legend under the strip. */
+export const WEATHER_MARKS = { storm: "☂", falseAlarm: "~", clear: "☀", off: "–" } as const;
+export const WEATHER_LEGEND = "☂ storm (first failing day) · ~ false alarm only · ☀ clear · – not in the window";
+
+/** One month's mark: `☂ 1` (storm from the 1st), `~`, `☀` or `–`. */
+export function weatherMark(m: WeatherMonth): string {
+  if (!m.inWindow) return WEATHER_MARKS.off;
+  if (m.firstBreak) return `${WEATHER_MARKS.storm} ${Number(m.firstBreak.slice(8))}`;
+  return m.falseAlarm ? WEATHER_MARKS.falseAlarm : WEATHER_MARKS.clear;
+}
+
+/** A pull request as Markdown link text: `[pull request #2](url)`. */
+function pullLink(url: string | null, n: number | null | undefined): string {
+  if (!url) return "–";
+  return `[${n === null || n === undefined ? pullText(url) : `pull request #${n}`}](${url})`;
+}
+
+/** Raw pull request URLs in a text turned into Markdown link text. */
+export function linkPulls(text: string): string {
+  return text.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g, (url) => `[${pullText(url)}](${url})`);
+}
+
 /** The report as Markdown, in the fixed order of the paper. */
 export function reportMarkdown(r: Report): string {
   const f = r.facts;
   const lines: string[] = [];
   lines.push(`# The Postdate`, "", `**${r.masthead}**`, "", `_Delivered ${r.deliveredAt} · shift ${r.shiftId}_`, "");
-  lines.push(`## ${r.headline}`, "", r.lead, "");
+  lines.push(`## ${r.headline}`, "", linkPulls(r.lead), "");
   lines.push("## The weather", "", r.weatherLine, "");
   lines.push(`| ${MONTH_SHORT.join(" | ")} |`, `|${MONTH_SHORT.map(() => " --- |").join("")}`);
-  lines.push(
-    `| ${f.weather.months
-      .map((m) => (!m.inWindow ? "–" : m.firstBreak ? `storm ${Number(m.firstBreak.slice(8))}` : "clear"))
-      .join(" | ")} |`,
-    "",
-  );
+  lines.push(`| ${f.weather.months.map(weatherMark).join(" | ")} |`, "", `_${WEATHER_LEGEND}_`, "");
   lines.push("## Fixed overnight", "");
   if (f.merged.length === 0) lines.push("Nothing was merged tonight.", "");
   else {
     lines.push("| Target | Break instant | Pull request |", "| --- | --- | --- |");
-    for (const m of f.merged) lines.push(`| ${m.target} | ${m.breakUtc} | ${m.pullRequest ?? "–"} |`);
+    for (const m of f.merged) lines.push(`| ${m.target} | ${m.breakUtc} | ${pullLink(m.pullRequest, m.pullNumber)} |`);
     lines.push("");
   }
   lines.push("## Needs you", "");
   if (f.needsYou.length === 0) lines.push("Nothing needs you.", "");
   else {
-    lines.push("| Bomb | Target | Break instant | Next step |", "| --- | --- | --- | --- |");
-    for (const n of f.needsYou) lines.push(`| ${n.bombId} | ${n.target} | ${n.breakUtc} | ${n.nextStep} |`);
+    for (const n of f.needsYou) {
+      const link = n.pullRequest ? ` (${pullLink(n.pullRequest, n.pullNumber)})` : "";
+      lines.push(`- **${n.bombId}** · ${n.target} · \`${n.breakUtc}\`: ${linkPulls(n.nextStep)}${link}`);
+    }
     lines.push("");
   }
   lines.push("## Corrections", "");
@@ -600,12 +696,20 @@ export function reportMarkdown(r: Report): string {
   return lines.join("\n");
 }
 
+/**
+ * `375 of 375 days decided (32 run tonight, 343 kept from earlier) · 40 probes run this shift · …`: a shift
+ * that resumed over kept days does not read as if nothing ran.
+ */
 export function numbersLine(f: ReportFacts): string {
   const bombs = Object.entries(f.bombs)
     .filter(([s]) => s !== "dismissed")
     .reduce((sum, [, n]) => sum + n, 0);
+  const kept = f.days.kept ?? 0;
+  const split = kept > 0 ? ` (${count(f.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
+  const alarms = f.days.falseAlarm ? ` · ${plural(f.days.falseAlarm, "false-alarm day")}` : "";
   return (
-    `${plural(f.probes, "probe")} · ${count(f.days.decided)} of ${plural(f.days.total, "day")} decided · ` +
+    `${count(f.days.decided)} of ${plural(f.days.total, "day")} decided${split} · ` +
+    `${plural(f.probes, "probe")} run this shift${alarms} · ` +
     `${plural(bombs, "bomb")} · ${plural(f.tries, "try", "tries")} · ${plural(f.restarts, "restart")} · ` +
     `${count(f.repeated)} repeated probes`
   );
@@ -622,6 +726,7 @@ export const reportFileSchema = z.object({
   writer: z.enum(["editor", "template"]),
   writerNote: z.string(),
   weatherLine: z.string(),
+  rejected: z.object({ headline: z.string(), lead: z.string() }).optional(),
   facts: z.record(z.string(), z.unknown()),
 });
 
@@ -648,9 +753,20 @@ export function savedReport(dataDir: string, shiftId: string): Report | undefine
 export function currentReport(ledger: Ledger, dataDir: string, shiftId: string, model: string, now: number): Report {
   const facts = reportFacts(ledger, shiftId, model);
   const saved = savedReport(dataDir, shiftId);
-  if (!saved)
-    return buildReport(facts, { kind: "skipped", reason: "no report written yet" }, new Date(now).toISOString());
-  return { ...saved, facts, weatherLine: weatherLine(facts) };
+  if (!saved) {
+    return buildReport(
+      facts,
+      { kind: "skipped", reason: "the morning report has not been written yet" },
+      new Date(now).toISOString(),
+      model,
+    );
+  }
+  return {
+    ...saved,
+    facts,
+    weatherLine: weatherLine(facts),
+    writerNote: currentNote(saved.writerNote, saved.writer, model),
+  };
 }
 
 export interface WriteReportOptions {
@@ -673,7 +789,7 @@ export async function writeReport(o: WriteReportOptions): Promise<Report> {
         o.editor,
       )
     : { kind: "skipped", reason: "no model access" };
-  const report = buildReport(facts, outcome, new Date(o.now()).toISOString());
+  const report = buildReport(facts, outcome, new Date(o.now()).toISOString(), o.config.model);
   const files = reportFiles(o.dataDir, o.shiftId);
   mkdirSync(join(o.dataDir, o.shiftId), { recursive: true });
   writeFileSync(files.json, `${JSON.stringify(report, null, 2)}\n`);

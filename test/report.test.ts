@@ -11,14 +11,19 @@ import {
   calendarYear,
   capWords,
   chooseText,
+  currentNote,
   currentReport,
   factNumbers,
+  gateReason,
   instantText,
+  linkPulls,
   MASTHEAD_DATE,
   nextLocalTime,
   nextStepFor,
   numbersIn,
+  numbersLine,
   parseHourMinute,
+  pullText,
   type ReportFacts,
   reportFacts,
   reportMarkdown,
@@ -27,8 +32,10 @@ import {
   templateText,
   unknownNumber,
   weatherLine,
+  weatherMark,
   wordCount,
   writeReport,
+  writerNoteFor,
 } from "../src/report.js";
 import { closeWorlds, START, world } from "./crew-harness.js";
 import { type Fixture, fixtureLedger, MERGED, PASS_TEST, PR_URL, SHIFT } from "./ledger-fixture.js";
@@ -103,7 +110,10 @@ describe("reportFacts", () => {
       decided: stats.decided,
       void: stats.void,
       failing: 4,
+      falseAlarm: 0,
       neverDecided: 750 - stats.decided - stats.void,
+      kept: 0,
+      runTonight: 9,
     });
     expect(facts.days.decided).toBe(9);
     expect(facts.days.void).toBe(1);
@@ -121,6 +131,7 @@ describe("reportFacts", () => {
         tests: [PASS_TEST],
         cause: "The test pass ends at a fixed instant.",
         pullRequest: PR_URL,
+        pullNumber: 1,
       },
     ]);
     expect(facts.needsYou.map((x) => [x.bombId, x.status])).toEqual([
@@ -245,7 +256,7 @@ describe("the number check", () => {
     const madeUp = chooseText(facts, { ...good, lead: `${good.lead} It saved 17 hours.` });
     expect(madeUp).toMatchObject({
       writer: "template",
-      note: "Template (the Editor wrote 17, which is not in the facts).",
+      note: "Written from the template because the Editor wrote 17, which is not in the facts.",
     });
     expect(madeUp.headline).toBe(templateText(facts).headline);
     const kept = buildReport(facts, { ...good, lead: `${good.lead} It saved 17 hours.` }, "t");
@@ -253,7 +264,12 @@ describe("the number check", () => {
     expect(buildReport(facts, good, "t").rejected).toBeUndefined();
     expect(chooseText(facts, { ...good, headline: "word ".repeat(13) }).note).toContain("headline was over 12 words");
     expect(chooseText(facts, { ...good, lead: "word ".repeat(61) }).note).toContain("lead was over 60 words");
-    expect(chooseText(facts, { kind: "skipped", reason: NO_MODEL_KEY }).note).toBe("Template (no model key).");
+    expect(chooseText(facts, { kind: "skipped", reason: NO_MODEL_KEY }).note).toBe(
+      "Written from the template because no model key.",
+    );
+    expect(chooseText(facts, good, MODEL).note).toBe(
+      `Written by the Editor (model ${MODEL}); every number checked against the ledger.`,
+    );
   });
 
   it("keeps the template within its limits and every number in it from the facts", () => {
@@ -261,8 +277,13 @@ describe("the number check", () => {
     const facts = reportFacts(f.ledger, SHIFT, MODEL);
     const t = templateText(facts);
     expect(t.headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+    expect(t.lead).not.toContain("https://");
+    const noNumber = { ...facts, merged: facts.merged.map((m) => ({ ...m, pullNumber: null })) };
+    expect(templateText(noNumber).lead).toContain("merged in pull request #1.");
+    const noPull = { ...facts, merged: facts.merged.map((m) => ({ ...m, pullNumber: null, pullRequest: null })) };
+    expect(templateText(noPull).lead).toContain("The fix was merged.");
     expect(t.lead).toBe(
-      `At 09:30:00 UTC on 14 March 2027, 1 test of gym would have started to fail. The fix was merged: ${PR_URL}. The test pass ends at a fixed instant.`,
+      `At 09:30:00 UTC on 14 March 2027, 1 test of gym would have started to fail. The fix was merged in pull request #1. The test pass ends at a fixed instant.`,
     );
     expect(wordCount(t.headline)).toBeLessThanOrEqual(12);
     expect(unknownNumber(`${t.headline} ${t.lead}`, factNumbers(facts))).toBeUndefined();
@@ -295,9 +316,10 @@ describe("the Editor", () => {
     expect(calls).toEqual([
       { role: "editor", bomb_id: null, input_tokens: 2000, cost_usd: (2000 * 2 + 120 * 10) / 1e6, outcome: "ok" },
     ]);
-    const report = buildReport(facts, outcome, "2026-12-28T07:00:00.000Z");
+    const report = buildReport(facts, outcome, "2026-12-28T07:00:00.000Z", MODEL);
     expect(report.writer).toBe("editor");
-    expect(reportMarkdown(report)).toContain("Written by the Editor (a model)");
+    expect(reportMarkdown(report)).toContain(`Written by the Editor (model ${MODEL})`);
+    expect(reportMarkdown(report)).not.toContain("Template");
   });
 
   it("makes no call without a key or past the budget, and the template is used", async () => {
@@ -350,7 +372,7 @@ describe("the report files", () => {
       now: () => Date.parse("2026-12-28T07:00:00Z"),
     });
     expect(report.masthead).toBe(MASTHEAD_DATE);
-    expect(report.writerNote).toBe("Template (no model access).");
+    expect(report.writerNote).toBe("Written from the template because no model access.");
     const md = readFileSync(join(f.dataDir, SHIFT, "report.md"), "utf8");
     const order = [
       "# The Postdate",
@@ -366,11 +388,19 @@ describe("the report files", () => {
     expect(at.every((p) => p >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(md).toContain("Clear until 28 February, then red.");
-    expect(md).toContain("| clear | clear | storm 1 | clear |");
-    expect(md).toContain("11 probes · 9 of 750 days decided · 3 bombs · 3 tries · 1 restart · 0 repeated probes");
+    expect(md).toContain("| ☀ | ☀ | ☂ 1 | ☀ |");
+    expect(md).toContain("☂ storm (first failing day)");
+    expect(md).toContain(
+      "9 of 750 days decided · 11 probes run this shift · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
+    );
+    expect(md).toContain(`[pull request #1](${PR_URL})`);
+    expect(md).not.toMatch(/\| https:/);
+    expect(md).toContain("## Needs you\n\n- **");
+    expect(md).not.toContain("Template (");
     expect(savedReport(f.dataDir, SHIFT)?.headline).toBe(report.headline);
     const api = currentReport(f.ledger, f.dataDir, SHIFT, MODEL, Date.parse("2026-12-28T08:00:00Z"));
     expect(api.deliveredAt).toBe("2026-12-28T07:00:00.000Z");
+    expect(api.writerNote).toBe("Written from the template because no model access.");
     expect(() => currentReport(f.ledger, f.dataDir, "s-other", MODEL, 0)).toThrow("No shift s-other");
   });
 
@@ -456,8 +486,11 @@ describe("the report at its hour", () => {
 
 describe("small helpers", () => {
   it("names the next step of each kind of bomb", () => {
+    expect(
+      nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, "https://github.com/o/r/pull/2", MODEL),
+    ).toBe("Review pull request #2 and merge or close it: the fix changes product code.");
     expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, "u", MODEL)).toBe(
-      "Review u and merge or close it: the fix changes product code.",
+      "Review the pull request and merge or close it: the fix changes product code.",
     );
     expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, null, MODEL)).toContain(
       "postdated ship --bomb b1",
@@ -483,6 +516,45 @@ describe("small helpers", () => {
       }),
     ).toBe("Red from 1 January.");
     expect(instantText("2027-08-05T00:00:00Z")).toBe("00:00:00 UTC on 5 August 2027");
+  });
+
+  it("writes each gate id once, links pull requests and words old notes anew", () => {
+    expect(gateReason("G3", "G3 G3: still fails")).toBe("G3: still fails");
+    expect(gateReason("G3", "G3: G3: still fails")).toBe("G3: still fails");
+    expect(gateReason("G3", "still fails")).toBe("G3: still fails");
+    expect(gateReason("G3", null)).toBe("G3");
+    expect(gateReason("G1", "G10 is not G1")).toBe("G1: G10 is not G1");
+    expect(pullText("https://github.com/o/r/pull/12")).toBe("pull request #12");
+    expect(linkPulls("Merged in https://github.com/o/r/pull/1.")).toBe(
+      "Merged in [pull request #1](https://github.com/o/r/pull/1).",
+    );
+    expect(currentNote("Template (no model access).", "template", MODEL)).toBe(
+      "Written from the template because no model access.",
+    );
+    expect(currentNote("Written from the template because x.", "template", MODEL)).toBe(
+      "Written from the template because x.",
+    );
+    expect(currentNote("Written by the Editor (a model); checked.", "editor", MODEL)).toBe(
+      writerNoteFor("editor", MODEL),
+    );
+    expect(currentNote(writerNoteFor("editor", "m"), "editor", MODEL)).toBe(writerNoteFor("editor", "m"));
+  });
+
+  it("marks the weather and splits days run tonight from days kept", () => {
+    expect(weatherMark({ month: "2027-01", inWindow: false, firstBreak: null })).toBe("–");
+    expect(weatherMark({ month: "2027-01", inWindow: true, firstBreak: "2027-01-05" })).toBe("☂ 5");
+    expect(weatherMark({ month: "2027-01", inWindow: true, firstBreak: null, falseAlarm: true })).toBe("~");
+    expect(weatherMark({ month: "2027-01", inWindow: true, firstBreak: null })).toBe("☀");
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const resumed = {
+      ...facts,
+      probes: 32,
+      days: { ...facts.days, decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 2 },
+    };
+    expect(numbersLine(resumed)).toBe(
+      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes run this shift · 2 false-alarm days · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
+    );
   });
 
   it("parses HH:MM and finds the next one in host time", () => {
