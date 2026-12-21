@@ -3,6 +3,7 @@ import { main } from "../src/cli.js";
 import {
   checkNode,
   checkSonarToken,
+  checkTirionSignIn,
   type DoctorDeps,
   formatChecks,
   MIN_FREE_BYTES,
@@ -71,6 +72,27 @@ describe("checkSonarToken", () => {
     expect(checkSonarToken({}).ok).toBe(false);
     expect(checkSonarToken({ SONAR_TOKEN: "  " }).ok).toBe(false);
     expect(checkSonarToken({ SONAR_TOKEN: "x" }).ok).toBe(true);
+  });
+});
+
+describe("checkTirionSignIn", () => {
+  it.each([
+    ["ASCII", "claude_code            + ok              Claude Code  -        -"],
+    ["check mark", "claude_code            ✓ ok              Claude Code  -        -"],
+  ])("accepts the %s ok mark", async (_mark, line) => {
+    const deps = fakeDeps({
+      results: { "tirion auth": { ok: true, stdout: `anthropic   -  not configured\n${line}\n` } },
+    });
+    expect(await checkTirionSignIn(deps)).toEqual({
+      name: "tirion sign-in",
+      ok: true,
+      detail: "signed in (claude_code)",
+    });
+  });
+
+  it("fails when no provider is ok", async () => {
+    const deps = fakeDeps({ results: { "tirion auth": { ok: true, stdout: "anthropic   -  not configured\n" } } });
+    expect((await checkTirionSignIn(deps)).ok).toBe(false);
   });
 });
 
