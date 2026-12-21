@@ -4,17 +4,24 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { statfs } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { TraceSink } from "@future-agi/omega-core";
+import type { Finding } from "./agents.js";
+import { type ChainServices, diagnoseBomb, findingOf, findingText, fixBomb } from "./chain.js";
 import { runCheck } from "./check.js";
-import { type Config, DEFAULT_CONFIG_FILE, loadConfig, type Target } from "./config.js";
+import { type Config, DEFAULT_CONFIG_FILE, loadConfig, type Target, workDirOf } from "./config.js";
+import type { FixingDeps } from "./crew.js";
 import { type CrewDeps, DEFAULT_TIMINGS, homeLabel, runShift, type ShiftOptions, STOP_FILE } from "./crew.js";
-import { formatChecks, realDeps, runDoctor } from "./doctor.js";
+import { type DoctorExtra, formatChecks, realDeps, runDoctor } from "./doctor.js";
+import { findOnPath, openSupervisor, type Supervised } from "./fixer.js";
+import type { BombRow } from "./ledger.js";
 import { type Ledger, openLedger } from "./ledger.js";
-import { attachEventLog } from "./nightlog.js";
+import { attachEventLog, openNightLog, plural } from "./nightlog.js";
 import { runNightly } from "./nightly.js";
 import { instantFromDay, type ProbeRequest, type ProbeResult, realSpawn, runProbe } from "./probe.js";
 import { openQueue } from "./queue.js";
 import { type PortState, probePort, startServer } from "./server.js";
 import { prepareAll, prepareTarget, type RunFn } from "./targets.js";
+import { closeTracing, jobSpan, tracedFileSink } from "./tracing.js";
 
 const USAGE = `Usage: postdated <command> [options]
 
@@ -31,6 +38,10 @@ Commands:
                                finished probe
   nightly --at <HH:MM> --hours <h> [same options as shift]
                                stay on and run one shift every night at HH:MM (host time)
+  fix --bomb <id> [--diagnose-only]
+                               ask the Detective about one confirmed bomb (if not yet
+                               diagnosed), then run one Tirion fix try. Exit 0 when a
+                               diff is on disk (or, with --diagnose-only, a finding)
   stop [--port <p>]            stop the running shift or nightly and wait until it is gone
   help                         show this text
 
@@ -55,6 +66,23 @@ export interface CommandDeps {
   writeFile: (path: string, text: string) => void;
   /** The night's side effects; `home` is the install's container label. */
   crew: (out: (line: string) => void, home: string) => CrewDeps;
+  /** The Detective and Tirion for a config; undefined leaves bombs where they are. */
+  fixing?: (config: Config) => FixingDeps | undefined;
+  /** The trace sink of one shift's file. */
+  traceSink?: (file: string) => TraceSink;
+}
+
+/** The real Detective and Tirion: Tirion from the config's `tirionPath`, else from PATH. */
+export function realFixing(config: Config, env: Record<string, string | undefined> = process.env): FixingDeps {
+  const tirion = config.tirionPath ?? findOnPath("tirion", env);
+  return {
+    detective: { env, now: () => Date.now(), randomId: () => randomBytes(4).toString("hex") },
+    openTirion: async (storeFile, trace) => {
+      if (!tirion) throw new Error("tirion not found: set tirionPath in the config or put it on PATH");
+      return openSupervisor({ storeFile, trace, tirion: { command: tirion } });
+    },
+    env,
+  };
 }
 
 export const realCommandDeps: CommandDeps = {
@@ -70,6 +98,7 @@ export const realCommandDeps: CommandDeps = {
     writeFileSync(path, text);
   },
   crew: (out, home) => realCrewDeps(realCommandDeps, out, home),
+  fixing: (config) => realFixing(config),
 };
 
 export function realCrewDeps(c: CommandDeps, out: (line: string) => void, home: string): CrewDeps {
@@ -302,7 +331,11 @@ async function commandShift(args: string[], io: Io, cwd: string, deps: CommandDe
   const parsed = parseArgs(args, SHIFT_SPEC);
   const options = shiftOptionsOf(parsed);
   return withLedger(parsed.values, cwd, deps, async (config, baseDir, ledger) => {
-    const crew = deps.crew((line) => io.out(`${line}\n`), homeLabel(dataDirOf(config, baseDir)));
+    const crew = withFixing(
+      deps,
+      config,
+      deps.crew((line) => io.out(`${line}\n`), homeLabel(dataDirOf(config, baseDir))),
+    );
     const outcome = await runShift(
       { config, baseDir, ledger },
       { ...options, manual: { command: "shift", options: manualOptions(parsed) } },
@@ -322,11 +355,173 @@ async function commandNightly(args: string[], io: Io, cwd: string, deps: Command
     cwd,
     deps,
     async (config, baseDir, ledger) => {
-      const crew = deps.crew((line) => io.out(`${line}\n`), homeLabel(dataDirOf(config, baseDir)));
+      const crew = withFixing(
+        deps,
+        config,
+        deps.crew((line) => io.out(`${line}\n`), homeLabel(dataDirOf(config, baseDir))),
+      );
       return runNightly({ config, baseDir, ledger }, { ...options, at }, crew);
     },
     "nightly",
   );
+}
+
+function withFixing(deps: CommandDeps, config: Config, crew: CrewDeps): CrewDeps {
+  const fixing = deps.fixing?.(config);
+  return {
+    ...crew,
+    ...(fixing ? { fixing } : {}),
+    ...(deps.traceSink ? { traceSink: deps.traceSink } : {}),
+  };
+}
+
+const FIX_STATUSES = new Set(["confirmed", "diagnosed", "fixing"]);
+
+/** `postdated fix --bomb <id>`: the diagnosis if missing, then one fix try, by the crew's own code path. */
+async function commandFix(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, { values: ["bomb", "config"], flags: ["diagnose-only"] });
+  const bombId = parsed.values.bomb;
+  if (!bombId) throw new UsageError("fix needs --bomb <id>");
+  return withLedger(
+    parsed.values,
+    cwd,
+    deps,
+    async (config, baseDir, ledger) => {
+      const bomb = ledger.getBomb(bombId);
+      if (!bomb) throw new UsageError(`No bomb ${bombId} in the ledger`);
+      if (!FIX_STATUSES.has(bomb.status)) {
+        io.err(
+          `${bombId} is ${bomb.status}${bomb.dismiss_reason ? ` (${bomb.dismiss_reason})` : ""}: only a confirmed bomb is fixed\n`,
+        );
+        return 1;
+      }
+      const fixing = deps.fixing?.(config);
+      if (!fixing) {
+        io.err("No Detective or Tirion in this build\n");
+        return 1;
+      }
+      const dataDir = dataDirOf(config, baseDir);
+      const shiftId = bomb.shift_id;
+      const trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
+      const log = openNightLog(dataDir, shiftId, deps.now, (line) => io.out(`${line}\n`));
+      let tirion: Promise<Supervised> | undefined;
+      const services: ChainServices = {
+        config,
+        baseDir,
+        ledger,
+        dataDir,
+        workDir: workDirOf(config, baseDir),
+        shiftId,
+        detective: { ...fixing.detective, trace },
+        tirion: () => {
+          tirion ??= fixing.openTirion(join(dataDir, "tirion-sessions.json"), trace);
+          return tirion;
+        },
+        run: deps.run,
+        env: fixing.env,
+        now: deps.now,
+        randomId: deps.randomId,
+        say: (who, what, kind, data) => {
+          ledger.addEvent({
+            shiftId,
+            level: "info",
+            kind,
+            targetId: bomb.target_id,
+            bombId: bomb.id,
+            message: what,
+            data,
+          });
+          log.line(who, what);
+        },
+        ...(fixing.url ? { url: fixing.url } : {}),
+      };
+      try {
+        return await fixOne(services, bomb, parsed.flags.has("diagnose-only"), trace, io);
+      } finally {
+        if (tirion) await tirion.then((s) => s.dispose()).catch(() => undefined);
+      }
+    },
+    "fix",
+  );
+}
+
+async function fixOne(s: ChainServices, start: BombRow, diagnoseOnly: boolean, trace: TraceSink, io: Io) {
+  let bomb = start;
+  const span = (kind: string) => ({ kind, targetId: bomb.target_id, subject: bomb.id });
+  if (!findingOf(bomb)) {
+    const d = await jobSpan(
+      trace,
+      span("diagnose"),
+      () => diagnoseBomb(s, bomb),
+      (o) => o.kind,
+      s.now,
+    );
+    if (d.kind !== "diagnosed") {
+      s.say(
+        "detective",
+        `${d.kind === "parked" ? "parked" : "could not diagnose"} ${bomb.id}: ${d.reason}`,
+        "bomb.park",
+      );
+      return 1;
+    }
+    bomb = s.ledger.getBomb(bomb.id) as BombRow;
+    io.out(`${JSON.stringify(d.finding, null, 2)}\n`);
+    const cost = d.costUsd === null ? "cost unknown" : `$${d.costUsd.toFixed(4)}`;
+    s.say("detective", `${bomb.id}: ${findingText(d.finding)} (${cost})`, "bomb.diagnose", { bombId: bomb.id });
+  } else {
+    io.out(`${JSON.stringify(findingOf(bomb), null, 2)}\n`);
+  }
+  const finding = findingOf(bomb) as Finding;
+  if (diagnoseOnly) return 0;
+  if (finding.strategy === "park" || bomb.status === "parked") {
+    io.err(`${bomb.id} is parked: no safe automatic fix\n`);
+    return 1;
+  }
+  const target = s.config.targets.find((t) => t.id === bomb.target_id);
+  if (!target?.mirrorRepo) {
+    io.err(`${bomb.target_id} has no mirrorRepo: diagnosed, not fixed\n`);
+    return 1;
+  }
+  s.say("detective", `hands ${bomb.id} to fixer: ${findingText(finding)}`, "handoff", { bombId: bomb.id });
+  const number = s.ledger.attemptsOf(bomb.id).reduce((n, a) => Math.max(n, a.number), 0) + 1;
+  const outcome = await jobSpan(
+    trace,
+    span("fix"),
+    () => fixBomb(s, bomb, number),
+    (o) => o.kind,
+    s.now,
+  );
+  switch (outcome.kind) {
+    case "diff": {
+      const a = outcome.attempt;
+      s.say(
+        "fixer",
+        `${bomb.id} try ${number}: ${plural(a.lines_changed ?? 0, "line")} changed in ${plural(a.files_changed ?? 0, "file")}` +
+          (a.touches_product ? " (touches product code)" : ""),
+        "fix.diff",
+        { bombId: bomb.id, try: number },
+      );
+      io.out(`diff: ${a.diff_path}\n`);
+      return 0;
+    }
+    case "failed":
+    case "error":
+      s.say("fixer", `${bomb.id} try ${number} failed: ${outcome.reason}`, "fix.fail", {
+        bombId: bomb.id,
+        try: number,
+      });
+      return 1;
+    case "defer":
+      s.say(
+        "fixer",
+        `${bomb.id}: ${outcome.reason}; try again after ${new Date(outcome.untilMs).toISOString()}`,
+        "fix.defer",
+      );
+      return 1;
+    default:
+      s.say("fixer", `${bomb.id} not tried: ${outcome.reason}`, "fix.stop");
+      return 1;
+  }
 }
 
 export const STOP_WAIT_MS = 120_000;
@@ -360,6 +555,26 @@ async function commandStop(args: string[], io: Io, cwd: string, deps: CommandDep
   return 1;
 }
 
+/** The config's model, budget and Tirion path, and the ledger's spend, when they can be read. */
+function doctorExtra(configFile: string, c: CommandDeps): DoctorExtra {
+  try {
+    const { config, baseDir } = loadConfig(configFile);
+    const db = join(dataDirOf(config, baseDir), "postdated.db");
+    let spentUsd: number | undefined;
+    if (existsSync(db)) {
+      const ledger = c.openLedger(db);
+      try {
+        spentUsd = ledger.modelSpendUsd();
+      } finally {
+        ledger.close();
+      }
+    }
+    return { tirion: config.tirionPath, model: config.model, budgetUsd: config.limits.modelBudgetUsd, spentUsd };
+  } catch {
+    return {};
+  }
+}
+
 async function commandDoctor(args: string[], io: Io, cwd: string, deps: typeof realDeps, c: CommandDeps) {
   const parsed = parseArgs(args, { values: ["config"] });
   const configFile = resolve(cwd, parsed.values.config ?? DEFAULT_CONFIG_FILE);
@@ -370,7 +585,7 @@ async function commandDoctor(args: string[], io: Io, cwd: string, deps: typeof r
     port = undefined;
   }
   recordManual("doctor", parsed.values, configFile, c);
-  const checks = await runDoctor(deps, cwd, port);
+  const checks = await runDoctor(deps, cwd, port, doctorExtra(configFile, c));
   io.out(formatChecks(checks));
   return checks.every((ch) => ch.ok) ? 0 : 1;
 }
@@ -391,10 +606,14 @@ export async function main(
     if (command === "shift") return await commandShift(rest, io, cwd, commands);
     if (command === "nightly") return await commandNightly(rest, io, cwd, commands);
     if (command === "stop") return await commandStop(rest, io, cwd, commands);
+    if (command === "fix") return await commandFix(rest, io, cwd, commands);
   } catch (error) {
     io.err(`${(error as Error).message}\n`);
     if (error instanceof UsageError) io.err(USAGE);
     return 1;
+  } finally {
+    // Spans reach Future AGI before the process ends (a short deadline: a hard kill may lose the last few).
+    if (command !== "help") await closeTracing();
   }
   if (command === undefined || command === "help" || command === "--help") {
     io.out(USAGE);

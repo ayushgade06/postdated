@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { statfs } from "node:fs/promises";
-import { DEFAULT_PORT } from "./config.js";
+import { costUsd, hasModelKey, keyName } from "./agents.js";
+import { DEFAULT_MODEL, DEFAULT_PORT } from "./config.js";
+import { DENIED_TOOLS, globToRegExp } from "./fixer.js";
 import { type PortState, probePort } from "./server.js";
+import { tracingStatus } from "./tracing.js";
 
 export const MIN_NODE = [22, 18] as const;
 /** Below this the sweep pauses (plan 17.14), so doctor warns at the same line. */
@@ -44,8 +47,93 @@ export async function checkDocker(deps: DoctorDeps): Promise<Check & { rootDir?:
   return { name: "docker", ok: true, detail: `server ${version}`, ...(rootDir ? { rootDir } : {}) };
 }
 
-export async function checkTirion(deps: DoctorDeps): Promise<Check> {
-  const result = await deps.run("tirion", ["--version"]);
+/** What doctor knows of the config and the ledger, when they can be read. */
+export interface DoctorExtra {
+  tirion?: string | undefined;
+  model?: string | undefined;
+  budgetUsd?: number | undefined;
+  /** All-time model spend from the ledger. */
+  spentUsd?: number | undefined;
+}
+
+/** The tools column of `tirion permissions tools`: every tool name Tirion knows. */
+export function toolNames(table: string): string[] {
+  const names = new Set<string>();
+  for (const line of table.split("\n")) {
+    const columns = line.trim().split(/\s{2,}/);
+    if (columns.length < 4 || columns[0] === "name") continue;
+    for (const tool of (columns.at(-1) ?? "").split(",")) {
+      const name = tool.trim();
+      if (/^[a-z][a-z0-9_*]*$/.test(name)) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+/** Every denied pattern must match a tool, and `shell` must be denied: otherwise the deny list denies nothing. */
+export async function checkDenyList(deps: DoctorDeps, tirion = "tirion"): Promise<Check> {
+  const result = await deps.run(tirion, ["permissions", "tools"]);
+  const tools = toolNames(result.stdout);
+  if (!result.ok || tools.length === 0) {
+    return { name: "tirion deny list", ok: false, detail: "cannot read `tirion permissions tools`" };
+  }
+  const unmatched = DENIED_TOOLS.filter((p) => !tools.some((t) => globToRegExp(p).test(t)));
+  if (!tools.includes("shell") || !(DENIED_TOOLS as readonly string[]).includes("shell")) {
+    return {
+      name: "tirion deny list",
+      ok: false,
+      detail: "shell is not a known tool: the deny list would not deny it",
+    };
+  }
+  return unmatched.length === 0
+    ? {
+        name: "tirion deny list",
+        ok: true,
+        detail: `${DENIED_TOOLS.length} patterns, each matches a tool, shell denied`,
+      }
+    : { name: "tirion deny list", ok: false, detail: `no tool matches: ${unmatched.join(", ")}` };
+}
+
+export async function checkTirionSignIn(deps: DoctorDeps, tirion = "tirion"): Promise<Check> {
+  const result = await deps.run(tirion, ["auth", "status"]);
+  const row = result.stdout.split("\n").find((l) => /✓\s+ok/.test(l));
+  return row
+    ? { name: "tirion sign-in", ok: true, detail: `signed in (${row.trim().split(/\s+/)[0]})` }
+    : { name: "tirion sign-in", ok: false, detail: "no provider signed in: run tirion auth login" };
+}
+
+/** A warning only: without a key the Detective parks every bomb and the sweep goes on. */
+export function checkModelKey(env: DoctorDeps["env"], model = DEFAULT_MODEL): Check {
+  return hasModelKey(model, env)
+    ? { name: "model key", ok: true, detail: `${keyName(model)} set for ${model}` }
+    : { name: "model key", ok: true, warn: true, detail: `${keyName(model)} not set: bombs are parked, not diagnosed` };
+}
+
+export function checkModelBudget(extra: DoctorExtra): Check {
+  const model = extra.model ?? DEFAULT_MODEL;
+  const budget = extra.budgetUsd ?? 1.5;
+  const spent = extra.spentUsd;
+  if (costUsd(model, { input: 0, output: 0 }) === null) {
+    return {
+      name: "model budget",
+      ok: true,
+      warn: true,
+      detail: `${model} has no price: its cost is recorded as unknown`,
+    };
+  }
+  if (spent === undefined) return { name: "model budget", ok: true, detail: `$${budget.toFixed(2)}, no ledger yet` };
+  const text = `$${spent.toFixed(4)} of $${budget.toFixed(2)} used`;
+  return spent >= budget
+    ? { name: "model budget", ok: true, warn: true, detail: `${text}: no more model calls` }
+    : { name: "model budget", ok: true, detail: text };
+}
+
+export function checkTracing(env: DoctorDeps["env"]): Check {
+  return { name: "Future AGI tracing", ok: true, detail: tracingStatus(env) };
+}
+
+export async function checkTirion(deps: DoctorDeps, tirion = "tirion"): Promise<Check> {
+  const result = await deps.run(tirion, ["--version"]);
   const version = result.stdout.trim().split("\n")[0];
   return result.ok
     ? { name: "tirion", ok: true, detail: version || "found" }
@@ -86,7 +174,12 @@ export async function checkDisk(deps: DoctorDeps, path: string): Promise<Check> 
   }
 }
 
-export async function runDoctor(deps: DoctorDeps, fallbackPath: string, port = DEFAULT_PORT): Promise<Check[]> {
+export async function runDoctor(
+  deps: DoctorDeps,
+  fallbackPath: string,
+  port = DEFAULT_PORT,
+  extra: DoctorExtra = {},
+): Promise<Check[]> {
   const docker = await checkDocker(deps);
   // On Docker Desktop the root dir lives inside a VM and is not a host path;
   // then the current directory's drive is the best measure we have.
@@ -95,9 +188,14 @@ export async function runDoctor(deps: DoctorDeps, fallbackPath: string, port = D
   return [
     checkNode(deps.nodeVersion),
     dockerCheck,
-    await checkTirion(deps),
+    await checkTirion(deps, extra.tirion),
+    await checkDenyList(deps, extra.tirion),
+    await checkTirionSignIn(deps, extra.tirion),
     checkSonarToken(deps.env),
     checkOmegaStoreKey(deps.env),
+    checkModelKey(deps.env, extra.model),
+    checkModelBudget(extra),
+    checkTracing({ ...deps.env }),
     await checkPort(deps, port),
     await checkDisk(deps, diskPath),
   ];

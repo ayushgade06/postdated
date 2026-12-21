@@ -53,6 +53,10 @@ export const crewPayloadSchema = z.discriminatedUnion("step", [
   }),
   z.strictObject({ step: z.literal("rebisect"), ...base, bombId: z.string().min(1), lo: instant, hi: instant }),
   z.strictObject({ step: z.literal("end"), ...base, bombId: z.string().min(1) }),
+  z.strictObject({ step: z.literal("diagnose"), ...base, bombId: z.string().min(1) }),
+  z.strictObject({ step: z.literal("fix"), ...base, bombId: z.string().min(1), try: z.number().int().positive() }),
+  // Created after a diff; the gate itself is the next milestone.
+  z.strictObject({ step: z.literal("gate"), ...base, bombId: z.string().min(1), try: z.number().int().positive() }),
 ]);
 export type CrewPayload = z.infer<typeof crewPayloadSchema>;
 
@@ -132,7 +136,7 @@ export function openQueue(o: QueueOptions): Queue {
         idempotencyKey: key,
         kind: CREW,
         // A JSON round trip drops optional fields that are undefined.
-        payload: JSON.parse(JSON.stringify(p)) as Record<string, string | string[]>,
+        payload: JSON.parse(JSON.stringify(p)) as Record<string, string | string[] | number>,
         priority,
         tenantId: p.targetId,
         maxAttempts: 5,
