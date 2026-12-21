@@ -141,7 +141,7 @@ describe("reportFacts", () => {
       "False alarm on gym at 2027-01-20T18:51:48Z dismissed: the instant moved: 18:51:48 then 19:02:13.",
       "Flaky on gym, dismissed because it passes on re-run: flaky t.",
       `Try 1 for ${f.ids.renew} never reached the gate.`,
-      `Try 1 for ${f.ids.merged} was rejected: G3 still fails at 2027-03-14T12:00:00Z.`,
+      `Try 1 for ${f.ids.merged} was rejected: G3: still fails at 2027-03-14T12:00:00Z.`,
       `No model key was set; ${f.ids.parked} was parked.`,
       "The crew restarted at 03:12:00 UTC on 28 December 2026.",
       "G6 was not run on any try: not built yet.",
