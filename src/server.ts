@@ -20,6 +20,7 @@ import {
   shiftOf,
   tailStart,
 } from "./api.js";
+import { currentReport, reportMarkdown } from "./report.js";
 
 export const HOST = "127.0.0.1";
 
@@ -119,6 +120,17 @@ export function apiAnswer(
   }
   if (a === "shifts" && id !== undefined && b === "bombs") return { body: bombsOf(ctx, id) };
   if (a === "bombs" && id !== undefined && b === undefined) return { body: bombDetail(ctx, id) };
+  if (a === "shifts" && id !== undefined && b === "report") {
+    const format = query.get("format") ?? "json";
+    if (format !== "json" && format !== "md") {
+      throw new HttpError(400, "bad_parameter", `format must be json or md, got "${format.slice(0, 20)}"`);
+    }
+    const shift = shiftOf(ctx, id);
+    const report = currentReport(ctx.ledger, ctx.dataDir, shift.id, ctx.config.model, Date.now());
+    return format === "md"
+      ? { body: reportMarkdown(report), contentType: "text/markdown; charset=utf-8" }
+      : { body: report };
+  }
   return undefined;
 }
 

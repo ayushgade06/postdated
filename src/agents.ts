@@ -285,7 +285,7 @@ export interface DetectiveContext {
 export const BUDGET_USED_UP = "model budget used up";
 export const NO_MODEL_KEY = "no model key";
 
-function tokensOf(
+export function tokensOf(
   usage: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number } | undefined,
 ): Tokens {
   return { input: usage?.inputTokens ?? 0, output: (usage?.outputTokens ?? 0) + (usage?.reasoningTokens ?? 0) };

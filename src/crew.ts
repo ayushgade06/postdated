@@ -23,6 +23,7 @@ import {
   type SweepPayload,
   sweepPayloadSchema,
 } from "./queue.js";
+import { nextLocalTime, reportFiles, writeReport } from "./report.js";
 import { type Health, type LockServer, PortInUseError, type ServerApi } from "./server.js";
 import type { SonarClient } from "./sonar.js";
 import { localPath, type PrepareOutcome, type RunFn, record } from "./targets.js";
@@ -111,6 +112,8 @@ export interface ShiftOptions {
   extra?: Record<string, string> | undefined;
   /** The command a person typed: written as one `manual` event once the shift is known. */
   manual?: { command: string; options: Record<string, unknown> } | undefined;
+  /** `HH:MM` host time: the morning report is written then, even mid-sweep. Unset, no report is written. */
+  reportAt?: string | undefined;
 }
 
 export interface Shared {
@@ -318,6 +321,7 @@ export async function runShift(
   let trace: TraceSink | undefined;
   let tirion: Promise<Supervised> | undefined;
   let signalled = false;
+  let reporting: Promise<void> | undefined;
   const offSignal = deps.onSignal(() => {
     signalled = true;
   });
@@ -823,7 +827,24 @@ export async function runShift(
     // During the shift.
     let reason: "end" | "done" | "stop";
     let nextBeat = deps.now() + t.heartbeatMs;
+    const reportDue = o.reportAt ? nextLocalTime(o.reportAt, Date.parse(shift.started_at)) : undefined;
+    let reported = deps.fileExists(reportFiles(dataDir, shiftId).json);
+    const sink = trace;
     for (;;) {
+      if (reportDue !== undefined && !reported && deps.now() >= reportDue) {
+        reported = true;
+        reporting = writeReport({
+          ledger,
+          config,
+          dataDir,
+          shiftId,
+          editor: fixing ? { ...fixing.detective, trace: sink } : undefined,
+          now: deps.now,
+        }).then(
+          (r) => say("system", `morning report written: ${r.headline} (${r.writer})`, "report", { writer: r.writer }),
+          (error: Error) => warn(`morning report not written: ${error.message}`),
+        );
+      }
       if (signalled || deps.fileExists(stopFile)) {
         reason = "stop";
         break;
@@ -884,6 +905,7 @@ export async function runShift(
     );
     return { code: 0, shiftId, status: "finished" };
   } finally {
+    await reporting;
     offSignal();
     if (tirion) await tirion.then((s) => s.dispose()).catch(() => undefined);
     if (queue && !shared.queue) queue.close();
