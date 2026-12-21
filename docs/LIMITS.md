@@ -16,6 +16,20 @@
   default, `limits.rebisectMinutes`) has run, so even a tiny window takes at least that long once a day fails.
 - **An unscoped bisect runs the whole suite.** Node 22's JUnit output names no test file, so those probes use
   the target's `testFiles`: exact, only slower.
+- **The live Detective has not run yet.** No `ANTHROPIC_API_KEY` was set on the night host, so the M5 live check
+  wrote the two findings by hand (marked so in `root_cause`) and ran only the real Tirion; the no-key path parked
+  the bomb as designed. The Detective's JSON for the other gym-pass bombs is still to be produced. Its code path is
+  covered by tests with Omega's scripted model.
+- **The gate is not there yet.** A diff creates a `gate` crew job, which completes as "the gate is the next
+  milestone"; nothing runs the tests on the fixed tree or merges it.
+- **Tirion can outlive its exit.** On Windows a `tirion.exe` child kept running for some seconds after Tirion
+  exited 0; the supervisor's timeout and cancel stop only the direct child.
+- **Fix tests need git outside a sandbox.** The fixer, chain and `fix` command tests clone a local git repo; inside
+  Tirion's Windows shell sandbox `git clone` of a local path fails ("Could not read from remote repository"), so
+  run `npm test` there with the sandbox off. CI is not affected.
+- **The plan limit is recognised by its text.** Tirion 0.5.0's help names no exit code or field for a plan limit;
+  Postdated looks for limit words in the result JSON and stderr, and a reset time in a `reset*`/`retry_after` field
+  or an ISO time in the error.
 - **A night that was stopped by hand is not run again.** `postdated nightly` resumes a night shift that
   was cut off (still `running`), but a night stopped with `postdated stop` stays stopped; the schedule
   moves on to the next night.
