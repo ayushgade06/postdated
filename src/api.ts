@@ -4,8 +4,15 @@ import { z } from "zod";
 import { secondBefore } from "./agents.js";
 import { addDays, parseDay, windowDays } from "./calendar.js";
 import type { Config } from "./config.js";
-import { type BombRow, FLAKY_REASON, type GateRow, type Ledger, type ShiftRow } from "./ledger.js";
-import { readTraceFile, summarizeTrace } from "./tracing.js";
+import {
+  type BombRow,
+  FLAKY_REASON,
+  type GateRow,
+  type Ledger,
+  MAX_HEARTBEAT_GAP_MS,
+  type ShiftRow,
+} from "./ledger.js";
+import { readTraceFile, summarizeTrace, type TraceStep } from "./tracing.js";
 
 /** Ids in a URL: shifts, targets and bombs. */
 export const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
@@ -200,16 +207,17 @@ export function shiftDetail(ctx: ApiContext, id: string) {
     },
     restartTimes: restartTimes(ledger, shift.id),
     bombs: bombCountsByStatus(ledger, shift),
+    plug: plugTest(ledger, shift.id),
   };
 }
 
 // ---------------------------------------------------------------- days
 
-export const DAY_STATES = ["not_tested", "running", "passed", "failed", "fixed", "void"] as const;
+export const DAY_STATES = ["not_tested", "running", "passed", "failed", "fixed", "false_alarm", "void"] as const;
 export type DayState = (typeof DAY_STATES)[number];
 
 /** Worse first: what "All targets" shows when targets disagree. */
-const WORST: readonly DayState[] = ["failed", "fixed", "void", "running", "not_tested", "passed"];
+const WORST: readonly DayState[] = ["failed", "fixed", "false_alarm", "void", "running", "not_tested", "passed"];
 
 export function worstState(states: readonly DayState[]): DayState {
   for (const s of WORST) if (states.includes(s)) return s;
@@ -224,6 +232,8 @@ export interface DayEntry {
   bombIds: string[];
   /** Void because every failing test was dismissed as flaky. */
   flaky?: boolean;
+  /** On a failed day: failing tests that a merged fix already covers (others still fail). */
+  fixedTests?: number;
 }
 
 /** The day events of a shift, in order; the plan of this query must use `events_shift_id`. */
@@ -281,16 +291,22 @@ function parseFailing(text: unknown): string[] {
   }
 }
 
-/** One target's day: failed, fixed (every failing test held by a merged bomb), or void when all were flaky. */
+/**
+ * One target's day: failed; fixed (every failing test held by a merged bomb, or a false alarm); false_alarm
+ * (every failing test held only by a dismissed bomb or dismissed as flaky, at least one a false alarm); or
+ * void when all were flaky. A false alarm's instant is not trusted (it may move with the start time), so a
+ * dismissed bomb holds its tests on any day that no live bomb holds them.
+ */
 export function classifyFailingDay(
   date: string,
   failing: readonly string[],
   bombs: readonly BombWithTests[],
   shiftId: string,
-): { state: DayState; bombIds: string[]; flaky: boolean } {
+): { state: DayState; bombIds: string[]; flaky: boolean; fixedTests?: number } {
   const at = `${date}T12:00:00Z`;
   const bombIds = new Set<string>();
   let flakyCount = 0;
+  let alarmCount = 0;
   let mergedCount = 0;
   for (const test of failing) {
     const flaky = bombs.some(
@@ -305,13 +321,29 @@ export function classifyFailingDay(
       (b) =>
         b.status !== "dismissed" && b.tests.has(test) && b.break_utc <= at && (b.end_utc === null || b.end_utc > at),
     );
+    if (holders.length === 0) {
+      const alarms = bombs.filter(
+        (b) => b.status === "dismissed" && b.dismiss_reason !== FLAKY_REASON && b.tests.has(test),
+      );
+      if (alarms.length > 0) {
+        alarmCount++;
+        for (const b of alarms) bombIds.add(b.id);
+        continue;
+      }
+    }
     for (const b of holders) bombIds.add(b.id);
     if (holders.some((b) => b.status === "merged")) mergedCount++;
   }
-  const real = failing.length - flakyCount;
-  if (failing.length > 0 && real === 0) return { state: "void", bombIds: [], flaky: true };
+  const ids = [...bombIds].sort((a, b) => a.localeCompare(b));
+  const real = failing.length - flakyCount - alarmCount;
+  if (failing.length > 0 && real === 0) {
+    if (alarmCount > 0) return { state: "false_alarm", bombIds: ids, flaky: false };
+    return { state: "void", bombIds: [], flaky: true };
+  }
   const state: DayState = real > 0 && mergedCount === real ? "fixed" : "failed";
-  return { state, bombIds: [...bombIds].sort((a, b) => a.localeCompare(b)), flaky: false };
+  // A day that still fails on open bombs says how many of its failing tests a merged fix already covers.
+  if (state === "failed" && mergedCount > 0) return { state, bombIds: ids, flaky: false, fixedTests: mergedCount };
+  return { state, bombIds: ids, flaky: false };
 }
 
 /**
@@ -378,6 +410,7 @@ export function shiftDays(
         failedTests: track.failing.length,
         bombIds: c.bombIds,
         ...(c.flaky ? { flaky: true } : {}),
+        ...(c.fixedTests ? { fixedTests: c.fixedTests } : {}),
       };
     });
     const state = worstState(perTarget.map((e) => e.state));
@@ -389,6 +422,8 @@ export function shiftDays(
       bombIds: [...new Set(perTarget.flatMap((e) => e.bombIds))].sort((a, b) => a.localeCompare(b)),
     };
     if (state === "void" && perTarget.some((e) => e.flaky)) entry.flaky = true;
+    const fixedTests = perTarget.reduce((sum, e) => sum + (e.fixedTests ?? 0), 0);
+    if (state === "failed" && fixedTests > 0) entry.fixedTests = fixedTests;
     out.push(entry);
   }
   return out;
@@ -617,10 +652,79 @@ export function shiftDir(dataDir: string, shiftId: string): string {
   return join(dataDir, checkId(shiftId, "shift id"));
 }
 
+const SWEEP_AGENT = "crew job: sweep probe";
+
+/**
+ * Sweep probes folded into one row per target: how many, and their real time from the ledger (the probe that
+ * decided each day; the job span itself only waits on the queue). Days kept from an earlier shift say so.
+ * Every other step stays as it is, so the Detective, Tirion and the Editor are not buried under the sweep.
+ */
+export function groupSweepSteps(ledger: Ledger, shiftId: string, steps: readonly TraceStep[]): TraceStep[] {
+  const durations = new Map<string, { ms: number; kept: boolean }>();
+  const rows = ledger.db
+    .prepare(
+      // The probe named by the day event, or else (older events carry no key) the newest decided sweep probe of
+      // that target at noon of that day.
+      `WITH d AS (
+         SELECT e.id, e.target_id AS targetId, json_extract(e.data_json, '$.targetId') AS dataTarget,
+           json_extract(e.data_json, '$.day') AS day, json_extract(e.data_json, '$.probeKey') AS probeKey
+         FROM events e WHERE e.shift_id = ? AND e.kind = 'day')
+       SELECT d.targetId, d.dataTarget, d.day, p.duration_ms AS ms, p.shift_id AS probeShift
+       FROM d JOIN probes p ON p.id = COALESCE(
+         (SELECT k.id FROM probes k WHERE k.probe_key = d.probeKey),
+         (SELECT s.id FROM probes s WHERE s.target_id = COALESCE(d.targetId, d.dataTarget)
+            AND s.at_utc = d.day || 'T12:00:00Z' AND s.purpose = 'sweep' AND s.status IN ('pass', 'fail')
+            ORDER BY s.finished_at DESC LIMIT 1))
+       ORDER BY d.id`,
+    )
+    .all(shiftId) as {
+    targetId: string | null;
+    dataTarget: unknown;
+    day: string;
+    ms: number | null;
+    probeShift: string;
+  }[];
+  for (const r of rows) {
+    const target = dayEventTarget({ targetId: r.targetId, dataTarget: r.dataTarget });
+    if (target) durations.set(`${target} ${r.day}`, { ms: r.ms ?? 0, kept: r.probeShift !== shiftId });
+  }
+  const groups = new Map<string, TraceStep & { count: number; kept: number }>();
+  const out: TraceStep[] = [];
+  for (const s of steps) {
+    if (s.agent !== SWEEP_AGENT) {
+      out.push(s);
+      continue;
+    }
+    const target = s.subject.split(" ")[0] ?? s.subject;
+    const known = durations.get(s.subject);
+    const ms = known ? known.ms : (s.durationMs ?? 0);
+    const g = groups.get(target);
+    if (g) {
+      g.count++;
+      g.durationMs = (g.durationMs ?? 0) + ms;
+      if (known?.kept) g.kept++;
+    } else {
+      const row = { ...s, subject: target, durationMs: ms, count: 1, kept: known?.kept ? 1 : 0 };
+      groups.set(target, row);
+      out.push(row);
+    }
+  }
+  return out.map((s) => {
+    if (!("count" in s)) return s;
+    const { count: n, kept, ...rest } = s as TraceStep & { count: number; kept: number };
+    const keptText = kept > 0 ? `, ${kept} kept from earlier` : "";
+    return { ...rest, agent: `${SWEEP_AGENT}s`, outcome: `${n} ${n === 1 ? "probe" : "probes"}${keptText}` };
+  });
+}
+
 /** The Proof page's agent trace of a shift: the steps (never briefs or keys) and whether Future AGI got them. */
 export function traceOf(ctx: ApiContext, id: string) {
   const shift = getShift(ctx.ledger, id);
-  const steps = summarizeTrace(readTraceFile(join(ctx.dataDir, shift.id, "trace.json")));
+  const steps = groupSweepSteps(
+    ctx.ledger,
+    shift.id,
+    summarizeTrace(readTraceFile(join(ctx.dataDir, shift.id, "trace.json"))),
+  );
   const sink = ctx.ledger.db
     .prepare(
       "SELECT json_extract(data_json, '$.futureAgi') AS on_ FROM events WHERE shift_id = ? AND kind = 'trace.sink' ORDER BY id DESC LIMIT 1",
@@ -634,3 +738,132 @@ export function traceOf(ctx: ApiContext, id: string) {
 }
 
 export const NOT_RUN = { status: "not_run", items: [] as unknown[] };
+
+// ---------------------------------------------------------------- the plug test
+
+export interface PlugTest {
+  /** Times the crew came back (`shift.resume`), after a crash or a stop. */
+  restarts: number;
+  /** Of them, the ones after a `postdated stop`; the rest followed a crash or a pulled plug. */
+  afterStop: number;
+  /** Probes started and never finished before a restart: run again. */
+  interrupted: number;
+  /** Probes started again after they had finished: must be 0. */
+  repeated: number;
+  /** Days the crew kept across restarts (the most any comeback kept). */
+  kept: number;
+  quiet: { hours: number; startAt: string; endAt: string } | null;
+  /** Heartbeats further apart than {@link MAX_HEARTBEAT_GAP_MS}. */
+  heartbeatGaps: number;
+}
+
+/** The plug test of a shift, from its ledger events only. */
+export function plugTest(ledger: Ledger, shiftId: string): PlugTest {
+  const rows = ledger.db
+    .prepare(
+      "SELECT kind, at, data_json FROM events WHERE shift_id = ? AND kind IN ('shift.resume', 'shift.stop', 'shift.back', 'heartbeat') ORDER BY id",
+    )
+    .all(shiftId) as { kind: string; at: string; data_json: string | null }[];
+  let restarts = 0;
+  let afterStop = 0;
+  let stopped = false;
+  let kept = 0;
+  let gaps = 0;
+  let lastBeat: number | undefined;
+  for (const r of rows) {
+    if (r.kind === "shift.stop") stopped = true;
+    if (r.kind === "shift.resume") {
+      restarts++;
+      if (stopped) afterStop++;
+      stopped = false;
+      lastBeat = undefined;
+    }
+    if (r.kind === "shift.back") {
+      try {
+        const n = (JSON.parse(r.data_json ?? "{}") as { kept?: unknown }).kept;
+        if (typeof n === "number" && n > kept) kept = n;
+      } catch {
+        // a broken data_json keeps nothing
+      }
+    }
+    if (r.kind === "heartbeat") {
+      const at = Date.parse(r.at);
+      if (lastBeat !== undefined && at - lastBeat > MAX_HEARTBEAT_GAP_MS) gaps++;
+      lastBeat = at;
+    }
+  }
+  const stats = ledger.shiftStats(shiftId);
+  const quiet = ledger.longestQuietStretch(shiftId);
+  return {
+    restarts,
+    afterStop,
+    interrupted: stats.interrupted,
+    repeated: stats.repeated,
+    kept,
+    quiet: quiet
+      ? { hours: Math.round((quiet.ms / 3_600_000) * 100) / 100, startAt: quiet.startAt, endAt: quiet.endAt }
+      : null,
+    heartbeatGaps: gaps,
+  };
+}
+
+// ---------------------------------------------------------------- the forecast
+
+/** A target Postdated ships with as a planted sample (`local:samples/...`): its bombs were put there on purpose. */
+export function isPlantedSample(origin: string | null | undefined): boolean {
+  return typeof origin === "string" && /^local:samples?(\/|$)/.test(origin);
+}
+
+/** Bomb states that mean the instant was confirmed by two bisects. */
+const CONFIRMED: readonly string[] = ["confirmed", "diagnosed", "fixing", "gated", "merged", "parked", "needs_human"];
+
+export interface ForecastItem {
+  bomb: string;
+  target: string;
+  commit: string | null;
+  breakUtc: string;
+  failingTests: number;
+  /** Checks the bomb with a normal clock once the instant has passed, in a checkout of the pinned commit. */
+  command: string;
+}
+
+/** The command that runs the failing tests' files; vitest for TypeScript-looking files or ids, else `node --test`. */
+export function checkCommand(files: readonly string[], testIds: readonly string[]): string {
+  // Paths such as `[id]/route.test.ts` are quoted so no shell expands them.
+  const quote = (f: string) => (/^[\w./-]+$/.test(f) ? f : `'${f.replaceAll("'", "'\\''")}'`);
+  const list = files.length > 0 ? files.map(quote).join(" ") : "";
+  const vitest = files.some((f) => /\.(c|m)?tsx?$/.test(f)) || testIds.some((t) => t.includes(" > "));
+  if (vitest) return `npx vitest run${list ? ` ${list}` : ""}`;
+  return list ? `node --test ${list}` : "npm test";
+}
+
+/**
+ * The forecast: every confirmed bomb of a real project (not a planted sample), with a command anyone can run
+ * after its instant, with a normal clock, to see it go off. Planted samples are listed apart, never forecast.
+ */
+export function forecastOf(ledger: Ledger) {
+  const rows = ledger.db.prepare("SELECT * FROM bombs ORDER BY break_utc, id").all() as unknown as BombRow[];
+  const items: ForecastItem[] = [];
+  const planted: { bomb: string; target: string; breakUtc: string }[] = [];
+  for (const b of rows) {
+    if (!CONFIRMED.includes(b.status)) continue;
+    const target = ledger.getTarget(b.target_id);
+    if (isPlantedSample(target?.origin)) {
+      planted.push({ bomb: b.id, target: b.target_id, breakUtc: b.break_utc });
+      continue;
+    }
+    const tests = ledger.testsOfBomb(b.id);
+    const files = [...new Set(ledger.filesOf(b.target_id, tests).values())].sort((x, y) => x.localeCompare(y));
+    const commit = target?.commit_sha ?? null;
+    const run = checkCommand(files, tests);
+    items.push({
+      bomb: b.id,
+      target: b.target_id,
+      commit,
+      breakUtc: b.break_utc,
+      failingTests: tests.length,
+      command: commit ? `git checkout ${commit} && ${run}` : run,
+    });
+  }
+  return { status: items.length > 0 ? "ready" : "empty", items, planted };
+}

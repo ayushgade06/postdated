@@ -64,7 +64,9 @@ async function stand(routes: Record<string, Route>) {
   servers.push(server);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { client: sonarClient({ token: "test-token-123", baseUrl: base, timeoutMs: 300 }), seen, base };
+  // A generous timeout: on a loaded host a local answer can take longer than a short one. Only the timeout
+  // test below uses a short client of its own, against a route that never answers.
+  return { client: sonarClient({ token: "test-token-123", baseUrl: base, timeoutMs: 10_000 }), seen, base };
 }
 
 const KEY = "ayushgade06_pd-gym-pass";
@@ -203,7 +205,8 @@ describe("the SonarQube pull-request gate (G7)", () => {
       "/api/project_pull_requests/list": () => ({ body: { nope: 1 } }),
     });
     await expect(s.client.get("/a", {})).rejects.toThrow("/a: HTTP 401");
-    await expect(s.client.get("/b", {})).rejects.toThrow("/b: timed out");
+    const short = sonarClient({ token: "test-token-123", baseUrl: s.base, timeoutMs: 300 });
+    await expect(short.get("/b", {})).rejects.toThrow("/b: timed out");
     await expect(s.client.get("/c", {})).rejects.toThrow("/c: not JSON");
     await expect(pullRequestGate(s.client, KEY, 7, "x")).rejects.toThrow(/unexpected pull requests answer/);
     await expect(sonarClient({ token: undefined, baseUrl: s.base }).get("/a", {})).rejects.toThrow(SonarError);

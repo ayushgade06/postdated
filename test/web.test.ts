@@ -39,6 +39,16 @@ describe("date maths", () => {
     });
     expect(web.calendarPlan("2027-01-01", "2027-12-31")).toEqual({ strip: [], years: [2027] });
     expect(web.calendarPlan("2026-03-01", "2026-03-30")).toEqual({ strip: [], years: [2026] });
+    // One grid: the partial December first, then the year, each year's heading over its first month.
+    const plan = web.calendarPlan("2026-12-21", "2027-12-30");
+    const months = web.calendarMonths(plan, 2027);
+    expect(months).toHaveLength(13);
+    expect(months[0]).toEqual({ year: 2026, month: 12, heading: true });
+    expect(months[1]).toEqual({ year: 2027, month: 1, heading: true });
+    expect(months[2]?.heading).toBe(false);
+    const later = web.calendarMonths(web.calendarPlan("2026-12-28", "2028-01-06"), 2028);
+    expect(later.map((m: { month: number }) => m.month)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(later[0].heading).toBe(true);
   });
 });
 
@@ -91,6 +101,21 @@ describe("day states", () => {
     expect(web.dayLabel("2027-08-07", undefined)).toBe("7 August 2027, not tested");
     expect(web.dayLabel("2027-08-08", { state: "void", flaky: true })).toBe("8 August 2027, flaky, dismissed");
     expect(web.dayLabel("2027-08-09", { state: "running" })).toBe("9 August 2027, being tested now");
+    expect(web.dayLabel("2027-03-14", { state: "failed", failedTests: 4, fixedTests: 1, bombIds: [] })).toBe(
+      "14 March 2027, failed, 4 tests, 1 already fixed",
+    );
+    const alarm = { state: "false_alarm", failedTests: 1, bombIds: ["b36a37f"] };
+    expect(web.dayView(alarm)).toMatchObject({
+      state: "false_alarm",
+      mark: "tilde",
+      count: "",
+      stamp: false,
+      opens: true,
+    });
+    expect(web.dayView({ state: "false_alarm" }).opens).toBe(false);
+    expect(web.dayLabel("2027-01-20", alarm)).toBe(
+      "20 January 2027, fails only on a dismissed false alarm, opens the bomb page",
+    );
   });
 });
 
@@ -116,7 +141,15 @@ describe("lines and numbers", () => {
       { status: "dismissed" },
       { status: "suspected" },
     ];
-    expect(web.tonightNumbers(shift, bombs)).toEqual({ decided: 412, confirmed: 3, fixed: 1, needsYou: 2 });
+    expect(web.tonightNumbers(shift, bombs)).toEqual({
+      decided: 412,
+      confirmed: 3,
+      fixed: 1,
+      falseAlarm: 0,
+      needsYou: 2,
+    });
+    const days = [{ state: "false_alarm" }, { state: "failed" }, { state: "false_alarm" }];
+    expect(web.tonightNumbers(shift, bombs, days).falseAlarm).toBe(2);
   });
 
   it("shows the restart strip for one minute with the event's numbers", () => {
@@ -148,7 +181,15 @@ describe("the paper", () => {
       repeated: 0,
     };
     expect(web.numbersText(facts)).toBe(
-      "11 probes · 9 of 750 days decided · 2 bombs · 1 try · 1 restart · 0 repeated probes",
+      "9 of 750 days decided · 11 probes run this shift · 2 bombs · 1 try · 1 restart · 0 repeated probes",
+    );
+    const resumed = {
+      ...facts,
+      probes: 32,
+      days: { decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 1 },
+    };
+    expect(web.numbersText(resumed)).toBe(
+      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes run this shift · 1 false-alarm day · 2 bombs · 1 try · 1 restart · 0 repeated probes",
     );
   });
 
@@ -156,10 +197,52 @@ describe("the paper", () => {
     expect(web.weatherCell({ month: "2027-03", inWindow: true, firstBreak: "2027-03-01" })).toEqual({
       short: "Mar",
       kind: "storm",
-      text: "storm 1",
+      mark: "☂",
+      text: "from 1",
+      label: "storm from the 1",
     });
     expect(web.weatherCell({ month: "2027-04", inWindow: true, firstBreak: null }).kind).toBe("clear");
     expect(web.weatherCell({ month: "2027-05", inWindow: false, firstBreak: null }).kind).toBe("off");
+    expect(web.weatherCell({ month: "2027-06", inWindow: true, firstBreak: null, falseAlarm: true })).toMatchObject({
+      kind: "false-alarm",
+      mark: "~",
+    });
+  });
+
+  it("shows pull requests as short link text", () => {
+    expect(web.pullText("https://github.com/o/r/pull/2")).toBe("pull request #2");
+    expect(web.pullText("x")).toBe("pull request");
+    expect(web.linkParts("merged in https://github.com/o/r/pull/1. Done")).toEqual([
+      "merged in ",
+      { url: "https://github.com/o/r/pull/1", text: "pull request #1" },
+      ". Done",
+    ]);
+    expect(web.linkParts("no link")).toEqual(["no link"]);
+    expect(web.linkParts("")).toEqual([]);
+  });
+
+  it("lists the plug test, repeated probes included", () => {
+    expect(web.plugRows(undefined)).toEqual([]);
+    const rows = web.plugRows({
+      restarts: 3,
+      afterStop: 1,
+      interrupted: 4,
+      repeated: 0,
+      kept: 343,
+      quiet: { hours: 7.5, startAt: "2026-12-21T22:00:00.000Z", endAt: "2026-12-22T05:30:00.000Z" },
+      heartbeatGaps: 0,
+    });
+    expect(rows).toEqual([
+      ["Restarts", "3 (2 after a crash, 1 after a stop)"],
+      ["Probes interrupted and run again", "4"],
+      ["Probes repeated (must read 0)", "0"],
+      ["Days kept across restarts", "343"],
+      ["Longest quiet stretch", "7.50 h, 2026-12-21 22:00 to 2026-12-22 05:30 UTC"],
+      ["Heartbeat gaps over 10 min", "0"],
+    ]);
+    expect(
+      web.plugRows({ restarts: 0, interrupted: 0, repeated: 0, kept: 0, quiet: null, heartbeatGaps: 0 })[4],
+    ).toEqual(["Longest quiet stretch", "none recorded"]);
   });
 
   it("dates the delivery in the reader's time", () => {
