@@ -177,6 +177,12 @@ describe("routes and recordings", () => {
     expect(web.routeOf("bombs/BAD")).toEqual({ page: "missing" });
   });
 
+  it("dates the recorded night", () => {
+    expect(web.nightDates("2026-12-21T22:00:00Z", "2026-12-22T06:00:00Z")).toBe("21–22 December 2026");
+    expect(web.nightDates("2026-12-31T22:00:00Z", "2027-01-01T06:00:00Z")).toBe("31 December 2026 – 1 January 2027");
+    expect(web.nightDates("2026-12-21T01:00:00Z", null)).toBe("21 December 2026");
+  });
+
   it("maps API paths to recorded files", () => {
     expect(web.dataPath("api/shifts")).toBe("data/shifts.json");
     expect(web.dataPath("api/shifts/s1/days?target=gym")).toBe("data/shifts/s1/days-gym.json");

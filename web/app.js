@@ -890,7 +890,55 @@ async function boot() {
   await (PAGES[route.page] ?? PAGES.missing)(route);
 }
 
-function setupRecording() {}
+/** `21–22 December 2026`: the dates of the recorded night. */
+export function nightDates(startedAt, endedAt) {
+  const a = startedAt.slice(0, 10);
+  const b = (endedAt ?? startedAt).slice(0, 10);
+  if (a === b) return longDate(a);
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  if (ay === by && am === bm) return `${ad}–${bd} ${monthName(am)} ${ay}`;
+  return `${longDate(a)} – ${longDate(b)}`;
+}
+
+const REPLAY_MS = 60_000;
+
+async function replay(button) {
+  if (routeOf(siteRelative()).page !== "map") {
+    location.href = new URL("./", document.baseURI).href;
+    return;
+  }
+  button.disabled = true;
+  const final = app.days;
+  const steps = replaySteps(app.events, final, app.bombs);
+  app.days = final.map((d) => ({ ...d, state: "not_tested", failedTests: 0, bombIds: [] }));
+  renderCalendar();
+  const pause = Math.max(10, Math.floor(REPLAY_MS / Math.max(1, steps.length)));
+  const byDate = new Map(app.days.map((d, i) => [d.date, i]));
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  for (const step of steps) {
+    await new Promise((done) => setTimeout(done, pause));
+    const i = byDate.get(step.day);
+    if (i === undefined) continue;
+    app.days[i] = step.entry;
+    const old = document.querySelector(`button.day[data-date="${step.day}"]`);
+    if (!old) continue;
+    const fresh = dayButton(step.day, step.entry, true, old.tabIndex === 0);
+    old.replaceWith(fresh);
+    if (step.stamp && !reduced) fresh.querySelector(".stamp")?.classList.add("landing");
+  }
+  app.days = final;
+  renderCalendar();
+  button.disabled = false;
+}
+
+function setupRecording() {
+  const label = document.getElementById("recording");
+  if (!label || !app.shift) return;
+  const button = h("button", { type: "button", onclick: () => replay(button) }, "▶ Play the night (one minute)");
+  label.replaceChildren(h("span", {}, `Recording of ${nightDates(app.shift.startedAt, app.shift.endedAt)}`), button);
+  label.hidden = false;
+}
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   boot();
