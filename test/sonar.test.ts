@@ -7,6 +7,7 @@ import {
   bombIssueKeys,
   bombMessage,
   bombsReport,
+  conditionReason,
   GATE_WAIT_MS,
   issueStatus,
   linkBombIssues,
@@ -19,6 +20,27 @@ import {
   sonarOrgOf,
   waitForPullRequestGate,
 } from "../src/sonar.js";
+
+describe("conditionReason", () => {
+  it("writes comparator and threshold, and leaves out the missing ones without a stray space", () => {
+    expect(conditionReason({ metricKey: "m", actualValue: "3", comparator: "GT", errorThreshold: "1" })).toBe(
+      "G7: quality gate condition m failed: 3 (GT 1)",
+    );
+    expect(conditionReason({ metricKey: "m", actualValue: "3", comparator: "GT" })).toBe(
+      "G7: quality gate condition m failed: 3 (GT)",
+    );
+    expect(conditionReason({ metricKey: "m", errorThreshold: "1" })).toBe("G7: quality gate condition m failed: ? (1)");
+    expect(conditionReason({ metricKey: "m", comparator: "", errorThreshold: null })).toBe(
+      "G7: quality gate condition m failed: ? ()",
+    );
+  });
+
+  it("keeps whitespace inside the actual value (no regex over the whole text)", () => {
+    expect(conditionReason({ metricKey: "m", actualValue: "a  )", comparator: "LT", errorThreshold: "2" })).toBe(
+      "G7: quality gate condition m failed: a  ) (LT 2)",
+    );
+  });
+});
 
 type Route = (params: URLSearchParams) => { status?: number; body?: unknown; hang?: boolean };
 
