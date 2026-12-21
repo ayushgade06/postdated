@@ -4,7 +4,17 @@ import { addDays, DEFAULT_WINDOW_DAYS } from "./calendar.js";
 import { type ChainServices, failuresOf, findingOf, findingText, fixKey, type StepLease } from "./chain.js";
 import type { Target } from "./config.js";
 import { mirrorUrl, prepareWorktree, resetWorktree } from "./fixer.js";
-import { commentOnce, mergePull, openPull, type Pull, pullBody, pullTitle, pushTry, viewPull } from "./forge.js";
+import {
+  commentOnce,
+  editPullBody,
+  mergePull,
+  openPull,
+  type Pull,
+  pullBody,
+  pullTitle,
+  pushTry,
+  viewPull,
+} from "./forge.js";
 import type { AttemptRow, BombRow, GateRow } from "./ledger.js";
 import { plural } from "./nightlog.js";
 import type { ProbeRequest, ProbeResult } from "./probe.js";
@@ -263,14 +273,7 @@ export async function publishTry(
     summary: finding ? findingText(finding) : "tests fail from a fixed instant",
     diffPath: attempt.diff_path as string,
   });
-  const body = pullBody({
-    bombId: bomb.id,
-    breakUtc: bomb.break_utc,
-    failures: failuresOf(s.ledger, bomb),
-    finding: finding ? `${findingText(finding)} (${finding.file}:${finding.line}). ${finding.root_cause}` : undefined,
-    checks: checksOf(s, attempt.id),
-    tries: attempt.number,
-  });
+  const body = bodyOf(s, bomb, attempt);
   const pull = await openPull(s.run, { repo, bombId: bomb.id, title: pullTitle(bomb.id, bomb.break_utc), body });
   let mergedAt: string | null = null;
   if (pull.state === "MERGED") mergedAt = (await viewPull(s.run, repo, pull.number)).mergedAt ?? null;
@@ -283,6 +286,19 @@ export async function publishTry(
     merged_at: mergedAt,
   });
   return { pull, sha };
+}
+
+/** The pull request's text: what broke, the finding, the gate table as the ledger has it now, the tries. */
+function bodyOf(s: ChainServices, bomb: BombRow, attempt: AttemptRow): string {
+  const finding = findingOf(bomb);
+  return pullBody({
+    bombId: bomb.id,
+    breakUtc: bomb.break_utc,
+    failures: failuresOf(s.ledger, bomb),
+    finding: finding ? `${findingText(finding)} (${finding.file}:${finding.line}). ${finding.root_cause}` : undefined,
+    checks: checksOf(s, attempt.id),
+    tries: attempt.number,
+  });
 }
 
 export type SonarTryOutcome =
@@ -353,6 +369,8 @@ export async function mergeTry(s: ChainServices, bomb: BombRow, attempt: Attempt
   if (!timeGate) reason = "the time gate did not pass";
   else if (product) reason = "it changes product code";
   else if (!passed("G7")) reason = "there is no passing SonarQube gate";
+  // The table in the pull request was written before G7: bring it up to date first.
+  await editPullBody(s.run, repo, pull.number, bodyOf(s, bomb, attempt));
   if (reason) {
     s.ledger.updateBomb(bomb.id, { status: "needs_human" }, at(s));
     await commentOnce(

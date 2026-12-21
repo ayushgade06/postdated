@@ -151,6 +151,7 @@ describe("the gatekeeper in the crew chain", () => {
     });
     expect(g.gh.pulls[0]).toMatchObject({ head: `postdated/${b}`, state: "MERGED" });
     expect(g.gh.pulls[0]?.body).toContain("| G5 | diff rules | pass |");
+    expect(g.gh.pulls[0]?.body).toContain("| G7 | SonarQube quality gate | pass |");
     expect(g.gh.pulls[0]?.body).toContain("Found and fixed by Postdated. Fix written by Tirion.");
     expect(g.gh.calls.every((c) => c[2] === "-R" && c[3] === REPO)).toBe(true);
     expect(logLines(g.w.nightLog(id))).toEqual(

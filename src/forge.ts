@@ -171,6 +171,11 @@ export async function openPull(
   return { number, url, state: "OPEN", created: true };
 }
 
+/** Rewrites a pull request's body (open or merged). */
+export async function editPullBody(run: RunFn, repo: string, number: number, body: string): Promise<void> {
+  await gh(run, ["pr", "edit", "-R", repo, String(number), "--body-file", "-"], body);
+}
+
 export async function viewPull(
   run: RunFn,
   repo: string,
