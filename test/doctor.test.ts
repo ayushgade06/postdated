@@ -10,17 +10,32 @@ import {
   runDoctor,
 } from "../src/doctor.js";
 
+/** The shape of `tirion permissions tools` (0.5.0), trimmed. */
+const TOOLS_TABLE = [
+  "permission names",
+  "name      matches                 example        tools",
+  "Bash      shell commands          cargo test *   shell, cargo_verify, cargo_refresh_facts",
+  "WebFetch  HTTP fetches            https://x/*    webfetch, vortex_get_rule, github_read",
+  "WebSearch  web search             rust *         websearch",
+  "Browser   browser operations      status         browser_*",
+  "Computer  screen and input        status         computer_*",
+  "Publish   review publication      github.com/x   publish_pr_review",
+  "Net       egress hosts            *.example.com  (cross-cutting: raised alongside another subject)",
+].join("\n");
+
 /** Stand-in for the outside world. Nothing here touches the real machine. */
 function fakeDeps(over: Partial<DoctorDeps> & { results?: Record<string, RunResult> } = {}): DoctorDeps {
   const results: Record<string, RunResult> = {
     docker: { ok: true, stdout: "29.1.0|/var/lib/docker\n" },
     tirion: { ok: true, stdout: "tirion 0.5.0\n" },
+    "tirion permissions": { ok: true, stdout: TOOLS_TABLE },
+    "tirion auth": { ok: true, stdout: "anthropic   -  not configured\nclaude-plan   ✓  ok   Claude Code\n" },
     ...over.results,
   };
   return {
     nodeVersion: "v22.18.0",
     env: { SONAR_TOKEN: "secret-value-123" },
-    run: async (command) => results[command] ?? { ok: false, stdout: "" },
+    run: async (command, args) => results[`${command} ${args[0]}`] ?? results[command] ?? { ok: false, stdout: "" },
     freeBytes: async () => MIN_FREE_BYTES * 2,
     portState: async () => ({ state: "free" }),
     ...over,
@@ -73,12 +88,20 @@ describe("runDoctor", () => {
       "node",
       "docker",
       "tirion",
+      "tirion deny list",
+      "tirion sign-in",
       "SONAR_TOKEN",
       "OMEGA_STORE_KEY",
+      "model key",
+      "model budget",
+      "Future AGI tracing",
       "port",
       "disk",
     ]);
-    expect(checks.every((c) => c.ok)).toBe(true);
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+    expect(checks.find((c) => c.name === "tirion deny list")?.detail).toContain("shell denied");
+    expect(checks.find((c) => c.name === "tirion sign-in")?.detail).toBe("signed in (claude-plan)");
+    expect(checks.find((c) => c.name === "Future AGI tracing")?.detail).toBe("off (FI_API_KEY/FI_SECRET_KEY not set)");
     expect(seen.at(-1)).toBe("/var/lib/docker");
   });
 
@@ -97,12 +120,26 @@ describe("runDoctor", () => {
     const deps = fakeDeps({
       nodeVersion: "v20.0.0",
       env: {},
-      results: { docker: { ok: false, stdout: "" }, tirion: { ok: false, stdout: "" } },
+      results: {
+        docker: { ok: false, stdout: "" },
+        tirion: { ok: false, stdout: "" },
+        "tirion permissions": { ok: false, stdout: "" },
+        "tirion auth": { ok: false, stdout: "" },
+      },
       freeBytes: async () => MIN_FREE_BYTES - 1,
     });
     const checks = await runDoctor(deps, "/work");
-    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["node", "docker", "tirion", "SONAR_TOKEN", "disk"]);
+    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual([
+      "node",
+      "docker",
+      "tirion",
+      "tirion deny list",
+      "tirion sign-in",
+      "SONAR_TOKEN",
+      "disk",
+    ]);
     expect(checks.find((c) => c.name === "OMEGA_STORE_KEY")).toMatchObject({ ok: true, warn: true });
+    expect(checks.find((c) => c.name === "model key")).toMatchObject({ ok: true, warn: true });
   });
 
   it("reports an unreadable disk", async () => {

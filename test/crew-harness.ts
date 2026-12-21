@@ -1,8 +1,17 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TraceEvent } from "@future-agi/omega-core";
 import { type Config, parseConfig } from "../src/config.js";
-import { type CrewDeps, type ProcFs, runShift, type Shared, type ShiftOptions, type Timings } from "../src/crew.js";
+import {
+  type CrewDeps,
+  type FixingDeps,
+  type ProcFs,
+  runShift,
+  type Shared,
+  type ShiftOptions,
+  type Timings,
+} from "../src/crew.js";
 import { type Ledger, openLedger } from "../src/ledger.js";
 import { attachEventLog } from "../src/nightlog.js";
 import type { ProbeRequest, ProbeResult } from "../src/probe.js";
@@ -48,6 +57,9 @@ export interface WorldOptions {
   timings?: Partial<Timings>;
   limits?: Record<string, number>;
   runner?: "docker" | "process";
+  /** Gives gym a mirror, so its bombs are fixed. */
+  mirrorRepo?: string;
+  fixing?: FixingDeps;
 }
 
 export interface World {
@@ -57,6 +69,7 @@ export interface World {
   ledger: Ledger;
   clock: { t: number };
   probes: ProbeRequest[];
+  trace: TraceEvent[];
   out: string[];
   runs: string[][];
   signal: (() => void) | undefined;
@@ -86,8 +99,13 @@ export function world(o: WorldOptions = {}): World {
     install: "true",
     runner,
     test: "node --test --test-reporter-destination=$PD_JUNIT {files}",
+    ...(o.mirrorRepo && id === "gym" ? { mirrorRepo: o.mirrorRepo } : {}),
   });
-  const config = parseConfig({ targets: [target("gym"), target("other")], limits: o.limits ?? {} });
+  const config = parseConfig({
+    targets: [target("gym"), target("other")],
+    limits: o.limits ?? {},
+    workDir: join(base, "work"),
+  });
   const dataDir = join(base, "runs");
   const ledger = openLedger(join(dataDir, "postdated.db"));
   attachEventLog(ledger, dataDir);
@@ -101,6 +119,7 @@ export function world(o: WorldOptions = {}): World {
     ledger,
     clock,
     probes: [] as ProbeRequest[],
+    trace: [] as TraceEvent[],
     out: [] as string[],
     runs: [] as string[][],
     signal: undefined as (() => void) | undefined,
@@ -188,6 +207,8 @@ export function world(o: WorldOptions = {}): World {
     },
     openQueue: (q) => ({ ...(q.file === CREW_QUEUE_FILE ? crewQueue : queue), close: () => {} }),
     out: (line) => w.out.push(line),
+    traceSink: () => ({ record: (e) => void w.trace.push(e) }),
+    ...(o.fixing ? { fixing: o.fixing } : {}),
     timings: {
       heartbeatMs: 300_000,
       tickMs: 2_000,

@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import type { TraceSink } from "@future-agi/omega-core";
 import { z } from "zod";
+import type { DetectiveDeps } from "./agents.js";
 import { AbortedStep, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
 import { DEFAULT_WINDOW_DAYS, riskyDays, sweepOrder, windowDays } from "./calendar.js";
-import { type Config, ConfigError, type Target } from "./config.js";
+import { type ChainServices, runChainStep } from "./chain.js";
+import { type Config, ConfigError, type Target, workDirOf } from "./config.js";
+import type { Supervised } from "./fixer.js";
 import { type Ledger, type ProbeRow, probeKey, type ShiftRow } from "./ledger.js";
+import type { Who } from "./nightlog.js";
 import { count, type NightLog, openNightLog, plural, zoneName } from "./nightlog.js";
 import { instantFromDay, type ProbeRequest, type ProbeResult } from "./probe.js";
 import {
@@ -20,6 +25,15 @@ import {
 } from "./queue.js";
 import { type Health, type LockServer, PortInUseError } from "./server.js";
 import { localPath, type PrepareOutcome, type RunFn, record } from "./targets.js";
+import { jobSpan, tracedFileSink } from "./tracing.js";
+
+/** The Detective and Tirion: present in a real crew, absent in most tests (then no bomb is handed on). */
+export interface FixingDeps {
+  detective: DetectiveDeps;
+  openTirion: (storeFile: string, trace: TraceSink) => Promise<Supervised>;
+  env: Record<string, string | undefined>;
+  url?: (mirrorRepo: string) => string;
+}
 
 export const STOP_FILE = "stop.request";
 /** Two void or timeout probes and the day stays void. */
@@ -69,6 +83,9 @@ export interface CrewDeps {
   openQueue: (o: QueueOptions) => Queue;
   out: (line: string) => void;
   timings: Timings;
+  fixing?: FixingDeps;
+  /** The crew's trace sink for a file; a file sink teed to Future AGI by default. */
+  traceSink?: (file: string) => TraceSink;
 }
 
 /** Linux `/proc`, read only to make sure a process group is still one of our probes before it is killed. */
@@ -291,6 +308,8 @@ export async function runShift(
 
   let queue: Queue | undefined;
   let crewQueue: Queue | undefined;
+  let trace: TraceSink | undefined;
+  let tirion: Promise<Supervised> | undefined;
   let signalled = false;
   const offSignal = deps.onSignal(() => {
     signalled = true;
@@ -316,7 +335,7 @@ export async function runShift(
     shared.onShift?.(shiftId);
     if (o.manual) ledger.addManual(o.manual.command, o.manual.options);
     const log: NightLog = openNightLog(dataDir, shiftId, deps.now, deps.out);
-    const say = (who: "system" | "traveller", what: string, kind: string, data?: Record<string, unknown>) => {
+    const say = (who: Who, what: string, kind: string, data?: Record<string, unknown>) => {
       ledger.addEvent({ shiftId, at: new Date(deps.now()).toISOString(), level: "info", kind, message: what, data });
       log.line(who, what);
     };
@@ -642,7 +661,44 @@ export async function runShift(
       now: deps.now,
       say,
       probe: crewProbe,
-    };
+    } as import("./bisector.js").CrewContext;
+
+    trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
+    const fixing = deps.fixing;
+    if (fixing) {
+      const sink = trace;
+      const services: ChainServices = {
+        config,
+        baseDir,
+        ledger,
+        dataDir,
+        workDir: workDirOf(config, baseDir),
+        shiftId,
+        detective: { ...fixing.detective, trace: sink },
+        tirion: () => {
+          tirion ??= fixing.openTirion(join(dataDir, "tirion-sessions.json"), sink);
+          return tirion;
+        },
+        run: deps.run,
+        env: fixing.env,
+        now: deps.now,
+        randomId: deps.randomId,
+        say,
+        ...(fixing.url ? { url: fixing.url } : {}),
+      };
+      stepCtx.chain = {
+        run: async (p, leaseId) => {
+          // A Tirion run takes minutes: keep the lease alive meanwhile.
+          const renew = setInterval(() => settle("renew", () => crewQ.renew(leaseId)), t.renewMs);
+          renew.unref?.();
+          try {
+            return await runChainStep(services, p, { crew: crewQ, leaseId });
+          } finally {
+            clearInterval(renew);
+          }
+        },
+      };
+    }
 
     const handle = async ({ item, leaseId }: LeasedWork): Promise<void> => {
       const parsed = sweepPayloadSchema.safeParse(item.payload);
@@ -707,9 +763,22 @@ export async function runShift(
           continue;
         }
         busy++;
+        const payload = leased.item.payload as { step?: string; day?: string; bombId?: string };
+        const span = {
+          kind: leased.item.kind === CREW ? (payload.step ?? "crew") : "sweep probe",
+          targetId: leased.item.tenantId ?? "",
+          subject: payload.bombId ?? payload.day ?? "",
+        };
         try {
-          if (leased.item.kind === CREW) await runStep(stepCtx, leased);
-          else await handle(leased);
+          if (leased.item.kind === CREW)
+            await jobSpan(
+              trace,
+              span,
+              () => runStep(stepCtx, leased),
+              (o) => o,
+              deps.now,
+            );
+          else await jobSpan(trace, span, () => handle(leased), undefined, deps.now);
         } catch (error) {
           warn(`job ${leased.item.idempotencyKey} broke: ${(error as Error).message}`);
         } finally {
@@ -784,6 +853,7 @@ export async function runShift(
     return { code: 0, shiftId, status: "finished" };
   } finally {
     offSignal();
+    if (tirion) await tirion.then((s) => s.dispose()).catch(() => undefined);
     if (queue && !shared.queue) queue.close();
     crewQueue?.close();
     if (ownServer) await server.close();

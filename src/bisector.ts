@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type BisectOutcome, bisect, bisectEnd, type Verdict } from "./bisect.js";
 import type { Target } from "./config.js";
 import { FLAKY_REASON, type Ledger, type ProbePurpose } from "./ledger.js";
-import { count, plural } from "./nightlog.js";
+import { count, plural, type Who } from "./nightlog.js";
 import { instantFromDay } from "./probe.js";
 import { type CrewPayload, crewPayloadSchema, type LeasedWork, type Queue } from "./queue.js";
 
@@ -51,9 +51,19 @@ export interface CrewContext {
   prepared: Map<string, Prepared>;
   rebisectMs: number;
   now: () => number;
-  say: (who: "system" | "traveller", what: string, kind: string, data?: Record<string, unknown>) => void;
+  say: (who: Who, what: string, kind: string, data?: Record<string, unknown>) => void;
   /** The ledger-first probe of crew.ts: reuses a recorded probe of the same key, or runs and records it. */
   probe: (prep: Prepared, ask: ProbeAsk, leaseId: string) => Promise<Seen>;
+  /** Set when the Detective and the fixer can run: a confirmed bomb is handed on to them. */
+  chain?: {
+    run: (p: ChainPayload, leaseId: string) => Promise<string>;
+  };
+}
+
+export type ChainPayload = Extract<CrewPayload, { step: "diagnose" | "fix" | "gate" }>;
+
+export function diagnoseKey(shiftId: string, bombId: string): string {
+  return `${shiftId}|diagnose|${bombId}`;
 }
 
 // ---------------------------------------------------------------- keys and text
@@ -356,6 +366,10 @@ async function rebisect(ctx: CrewContext, p: Step<"rebisect">, prep: Prepared, l
     ctx.ledger.updateBomb(bomb.id, { bisect_2: r.breakUtc, status: "confirmed" }, at);
     const end: Step<"end"> = { step: "end", shiftId: ctx.shiftId, targetId: p.targetId, bombId: bomb.id };
     ctx.crew.enqueueCrew(endKey(ctx.shiftId, bomb.id), end, "normal");
+    if (ctx.chain) {
+      const diagnose: ChainPayload = { step: "diagnose", shiftId: ctx.shiftId, targetId: p.targetId, bombId: bomb.id };
+      ctx.crew.enqueueCrew(diagnoseKey(ctx.shiftId, bomb.id), diagnose, "high");
+    }
     ctx.crew.complete(leaseId, { confirmed: bomb.id });
     ctx.say(
       "traveller",
@@ -458,34 +472,48 @@ async function end(ctx: CrewContext, p: Step<"end">, prep: Prepared, leaseId: st
 }
 
 /** Runs one leased crew step. Every finished step queues the next before its own lease is completed. */
-export async function runStep(ctx: CrewContext, { item, leaseId }: LeasedWork): Promise<void> {
+export async function runStep(ctx: CrewContext, { item, leaseId }: LeasedWork): Promise<string> {
   const parsed = crewPayloadSchema.safeParse(item.payload);
   if (!parsed.success) {
     ctx.crew.discard(leaseId, "payload does not match the schema");
-    return;
+    return "discarded";
   }
   const p = parsed.data;
   if (p.shiftId !== ctx.shiftId) {
     ctx.crew.discard(leaseId, `belongs to shift ${p.shiftId}`);
-    return;
+    return "discarded";
+  }
+  if (p.step === "diagnose" || p.step === "fix" || p.step === "gate") {
+    if (!ctx.chain) {
+      ctx.crew.discard(leaseId, "no Detective or fixer in this run");
+      return "discarded";
+    }
+    try {
+      return await ctx.chain.run(p, leaseId);
+    } catch (error) {
+      ctx.crew.fail(leaseId, (error as Error).message, STEP_RETRY_MS);
+      throw error;
+    }
   }
   const prep = ctx.prepared.get(p.targetId);
   if (!prep) {
     ctx.crew.discard(leaseId, `${p.targetId} is not prepared in this run`);
-    return;
+    return "discarded";
   }
   try {
     if (p.step === "recheck") await recheck(ctx, p, prep, leaseId);
     else if (p.step === "bisect") await bisectStep(ctx, p, prep, leaseId);
     else if (p.step === "rebisect") await rebisect(ctx, p, prep, leaseId);
     else await end(ctx, p, prep, leaseId);
+    return "done";
   } catch (error) {
     if (error instanceof AbortedStep) {
       ctx.crew.defer(leaseId, "stopped; runs again on resume");
-      return;
+      return "stopped";
     }
     ctx.crew.fail(leaseId, (error as Error).message, STEP_RETRY_MS);
     if (!(error instanceof VoidStep)) throw error;
+    return "void";
   }
 }
 
