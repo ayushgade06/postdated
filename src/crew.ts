@@ -24,6 +24,7 @@ import {
   sweepPayloadSchema,
 } from "./queue.js";
 import { type Health, type LockServer, PortInUseError } from "./server.js";
+import type { SonarClient } from "./sonar.js";
 import { localPath, type PrepareOutcome, type RunFn, record } from "./targets.js";
 import { jobSpan, tracedFileSink } from "./tracing.js";
 
@@ -33,6 +34,8 @@ export interface FixingDeps {
   openTirion: (storeFile: string, trace: TraceSink) => Promise<Supervised>;
   env: Record<string, string | undefined>;
   url?: (mirrorRepo: string) => string;
+  /** The gatekeeper: present, a diff goes through the time gate, the mirror and SonarQube. */
+  gating?: { sonar: SonarClient | undefined };
 }
 
 export const STOP_FILE = "stop.request";
@@ -685,6 +688,21 @@ export async function runShift(
         randomId: deps.randomId,
         say,
         ...(fixing.url ? { url: fixing.url } : {}),
+        ...(fixing.gating
+          ? {
+              gating: {
+                probe: deps.probe,
+                sonar: fixing.gating.sonar,
+                home,
+                base: (target: Target) => {
+                  const prep = prepared.get(target.id);
+                  return prep
+                    ? { treeSha: prep.treeSha, image: prep.image, workdir: prep.workdir, excluded: prep.excluded }
+                    : undefined;
+                },
+              },
+            }
+          : {}),
       };
       stepCtx.chain = {
         run: async (p, leaseId) => {

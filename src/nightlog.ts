@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { EventRow, Ledger } from "./ledger.js";
 
-export type Who = "system" | "traveller" | "detective" | "fixer";
+export type Who = "system" | "traveller" | "detective" | "fixer" | "gatekeeper";
 
 /** `HH:MM` in the host's local time. */
 export function localClock(ms: number): string {

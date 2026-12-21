@@ -10,6 +10,7 @@ import {
   reader,
   runDetective,
 } from "./agents.js";
+import type { ChainPayload } from "./bisector.js";
 import type { Config, Target } from "./config.js";
 import {
   type FixContext,
@@ -20,6 +21,7 @@ import {
   resetWorktree,
   type Supervised,
 } from "./fixer.js";
+import { type GatingServices, runGateStep, syncReport } from "./gatekeeper.js";
 import type { BombRow, Ledger } from "./ledger.js";
 import type { Who } from "./nightlog.js";
 import { plural } from "./nightlog.js";
@@ -43,6 +45,8 @@ export interface ChainServices {
   randomId: () => string;
   say: (who: Who, what: string, kind: string, data?: Record<string, unknown>) => void;
   url?: (mirrorRepo: string) => string;
+  /** The time gate, the mirror and SonarQube; without it a diff waits at the gate. */
+  gating?: GatingServices;
 }
 
 export const STEP_RETRY_MS = 60_000;
@@ -244,6 +248,7 @@ async function diagnoseStep(s: ChainServices, p: Step<"diagnose">, l: StepLease)
     );
     return "diagnosed";
   }
+  if (s.gating) await syncReport(s, target);
   const next: Step<"fix"> = { step: "fix", shiftId: p.shiftId, targetId: p.targetId, bombId: bomb.id, try: 1 };
   l.crew.enqueueCrew(fixKey(p.shiftId, bomb.id, 1), next, "high");
   l.crew.complete(l.leaseId, { diagnosed: true });
@@ -323,14 +328,13 @@ async function fixStep(s: ChainServices, p: Step<"fix">, l: StepLease): Promise<
   }
 }
 
-/** Runs a `diagnose`, `fix` or `gate` crew step; returns the outcome word for the job's span. */
-export async function runChainStep(
-  s: ChainServices,
-  p: Step<"diagnose"> | Step<"fix"> | Step<"gate">,
-  l: StepLease,
-): Promise<string> {
+/** Runs a chain crew step (diagnose, fix, gate, publish, sonar, merge); returns the outcome word for its span. */
+export async function runChainStep(s: ChainServices, p: ChainPayload, l: StepLease): Promise<string> {
   if (p.step === "diagnose") return diagnoseStep(s, p, l);
   if (p.step === "fix") return fixStep(s, p, l);
-  l.crew.complete(l.leaseId, { waiting: "the gate is the next milestone" });
-  return "gate pending";
+  if (!s.gating) {
+    l.crew.complete(l.leaseId, { waiting: "no gate in this run" });
+    return "gate pending";
+  }
+  return runGateStep(s, p, l);
 }

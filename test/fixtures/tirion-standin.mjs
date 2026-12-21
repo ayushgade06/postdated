@@ -82,6 +82,16 @@ switch (mode) {
     process.stdout.write(JSON.stringify(process.env));
     result();
     break;
+  case "mcp-down":
+    // The first run gets SonarQube's MCP server and fails because it does not start; the retry has none.
+    if (args.includes("--mcp-config")) {
+      process.stdout.write(JSON.stringify({ token: process.env.SONAR_TOKEN === undefined ? "absent" : "present" }));
+      result({ exit_classification: "failure", error: 'mcp server "sonarqube" did not start' });
+      process.exit(1);
+    }
+    edit();
+    result();
+    break;
   default:
     process.exit(2);
 }

@@ -55,8 +55,18 @@ export const crewPayloadSchema = z.discriminatedUnion("step", [
   z.strictObject({ step: z.literal("end"), ...base, bombId: z.string().min(1) }),
   z.strictObject({ step: z.literal("diagnose"), ...base, bombId: z.string().min(1) }),
   z.strictObject({ step: z.literal("fix"), ...base, bombId: z.string().min(1), try: z.number().int().positive() }),
-  // Created after a diff; the gate itself is the next milestone.
+  // After a diff: the time gate (G1 to G5), then push and pull request, the SonarQube gate (G7), the merge.
   z.strictObject({ step: z.literal("gate"), ...base, bombId: z.string().min(1), try: z.number().int().positive() }),
+  z.strictObject({ step: z.literal("publish"), ...base, bombId: z.string().min(1), try: z.number().int().positive() }),
+  z.strictObject({
+    step: z.literal("sonar"),
+    ...base,
+    bombId: z.string().min(1),
+    try: z.number().int().positive(),
+    /** When the wait for the pull request's analysis began (epoch ms). */
+    since: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ step: z.literal("merge"), ...base, bombId: z.string().min(1), try: z.number().int().positive() }),
 ]);
 export type CrewPayload = z.infer<typeof crewPayloadSchema>;
 

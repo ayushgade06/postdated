@@ -86,6 +86,11 @@ const targetSchema = z
       .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/name")
       .optional(),
     sonarKey: z.string().min(1).optional(),
+    /** SonarQube Cloud organization; the owner of `mirrorRepo` when unset. */
+    sonarOrg: z
+      .string()
+      .regex(/^[A-Za-z0-9_.-]+$/, "must be an organization key")
+      .optional(),
   })
   .superRefine((t, ctx) => {
     if (!isLocalOrigin(t.origin) && !t.commit) {
@@ -146,6 +151,8 @@ export const configSchema = z
     tirionPath: z.string().min(1).optional(),
     /** Where mirrors are cloned and worktrees made; relative paths are relative to the config file. */
     workDir: z.string().min(1).optional(),
+    /** Give Tirion read-only access to SonarQube's MCP server during its fix runs. */
+    sonarMcp: z.boolean().default(true),
   })
   .superRefine((c, ctx) => {
     const seen = new Set<string>();

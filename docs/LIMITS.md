@@ -20,8 +20,23 @@
   wrote the two findings by hand (marked so in `root_cause`) and ran only the real Tirion; the no-key path parked
   the bomb as designed. The Detective's JSON for the other gym-pass bombs is still to be produced. Its code path is
   covered by tests with Omega's scripted model.
-- **The gate is not there yet.** A diff creates a `gate` crew job, which completes as "the gate is the next
-  milestone"; nothing runs the tests on the fixed tree or merges it.
+- **G6 is not built.** Every gate records G6 as `not_run` ("not built yet"), never as passed.
+- **G5 reads the diff text only.** It counts `test(`/`it(`/`describe(`, skips and `assert`/`expect(` per changed
+  test file and looks for later dates in added lines. A test that changes its own input instead (the live renew.js
+  fix moves a purchase on 29 February to the 28th) passes G5; that fix also touched product code, so it was left
+  for a person and not merged.
+- **Bombs without a known file are not in `bombs.json`.** Node 22's JUnit names no test file, so a bomb with no
+  Detective `file` and no failure that names a file is left out of the SonarQube report (on gym-pass: the card and
+  classes bombs). External issues on test files do show up in SonarQube Cloud (checked live: `test/pass.test.js`
+  and `test/visits.test.js`).
+- **Tirion's SonarQube use is not itemised.** The fix runs carry SonarQube's MCP server (two read tools) and the
+  token by variable name; Tirion's result file counts tool calls but does not name them, so the night log cannot
+  say whether Tirion actually read SonarQube in a run.
+- **`postdated ship` waits in the foreground.** It sleeps between SonarQube looks (up to 30 minutes); the crew
+  instead defers the `sonar` job and comes back.
+- **A session store written with another key stops Tirion.** Omega's encrypted `tirion-sessions.json` cannot be
+  opened with a different `OMEGA_STORE_KEY`; the M5 store in `runs/m5-live` could not, so the M6 live check ran on
+  a copy of that data folder (`runs/m6-live`) with a fresh store.
 - **Tirion can outlive its exit.** On Windows a `tirion.exe` child kept running for some seconds after Tirion
   exited 0; the supervisor's timeout and cancel stop only the direct child.
 - **Fix tests need git outside a sandbox.** The fixer, chain and `fix` command tests clone a local git repo; inside
