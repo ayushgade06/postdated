@@ -210,6 +210,21 @@ describe("the read-only API", () => {
     expect(renew).toMatchObject({ diff: null, gates: { try: null } });
   });
 
+  it("serves the report as JSON and as Markdown, and the trace", async () => {
+    const { get } = await serve();
+    const json = await get(`/api/shifts/${SHIFT}/report`);
+    expect(json.status).toBe(200);
+    expect(json.body).toMatchObject({ masthead: "Friday 1 January 2027", shiftId: SHIFT, writer: "template" });
+    const md = await get(`/api/shifts/${SHIFT}/report?format=md`);
+    expect(md.type).toContain("text/markdown");
+    expect(md.body).toContain("## Corrections");
+    expect((await get(`/api/shifts/${SHIFT}/report?format=pdf`)).body.error.message).toContain(
+      "format must be json or md",
+    );
+    expect((await get("/api/shifts/nope/report")).status).toBe(404);
+    expect((await get(`/api/shifts/${SHIFT}/trace`)).body).toEqual({ shift: SHIFT, steps: [], futureAgi: null });
+  });
+
   it("says backtest and forecast have not run", async () => {
     const { get } = await serve();
     expect((await get("/api/backtest")).body).toEqual({ status: "not_run", items: [] });
