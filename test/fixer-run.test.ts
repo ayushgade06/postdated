@@ -64,7 +64,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function setup(mode: string, limits: Record<string, number> = {}) {
+async function setup(mode: string, limits: Record<string, number> = {}, sonarKey?: string) {
   const dir = mkdtempSync(join(tmpdir(), "pd-fix-"));
   dirs.push(dir);
   const config = parseConfig({
@@ -77,6 +77,7 @@ async function setup(mode: string, limits: Record<string, number> = {}) {
         install: "true",
         test: "node --test --test-reporter-destination=$PD_JUNIT",
         mirrorRepo: "owner/pd-gym",
+        ...(sonarKey ? { sonarKey } : {}),
       },
     ],
     limits,
@@ -229,6 +230,28 @@ describe("fixTry through the real supervisor", () => {
     const s = await setup("nochange", { tirionRuns: 1 });
     await s.fix(1);
     expect(await s.fix(2)).toMatchObject({ kind: "stopped" });
+  }, 60_000);
+
+  it("gives Tirion SonarQube's MCP server and its token by name, and runs again without it when it does not start", async () => {
+    const s = await setup("mcp-down", {}, "owner_pd-gym");
+    const outcome = await s.fix();
+    expect(outcome.kind).toBe("diff");
+    const runs = s.ledger.db
+      .prepare("SELECT kind, data_json FROM events WHERE kind IN ('tirion.run', 'tirion.mcp_retry') ORDER BY id")
+      .all() as { kind: string; data_json: string }[];
+    expect(runs.map((r) => [r.kind, JSON.parse(r.data_json).sonarMcp])).toEqual([
+      ["tirion.run", true],
+      ["tirion.mcp_retry", undefined],
+      ["tirion.run", false],
+    ]);
+    expect(readFileSync(join(s.tirionDir, "last-brief.txt"), "utf8")).not.toContain("SonarQube (read only)");
+  }, 60_000);
+
+  it("does not retry a failure that is not the MCP server", async () => {
+    const s = await setup("fail", {}, "owner_pd-gym");
+    expect(await s.fix()).toMatchObject({ kind: "failed", reason: "exit 3" });
+    const n = s.ledger.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'tirion.run'").get() as { n: number };
+    expect(n.n).toBe(1);
   }, 60_000);
 
   it("passes no token or key to Tirion's environment", async () => {
