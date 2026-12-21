@@ -529,6 +529,8 @@ export interface Report {
   writer: "editor" | "template";
   writerNote: string;
   weatherLine: string;
+  /** The Editor's text when the checks threw it away: kept so a reader can see why. */
+  rejected?: { headline: string; lead: string };
   facts: ReportFacts;
 }
 
@@ -554,6 +556,9 @@ export function buildReport(facts: ReportFacts, outcome: EditorOutcome, delivere
     writer: text.writer,
     writerNote: text.note,
     weatherLine: weatherLine(facts),
+    ...(outcome.kind === "written" && text.writer === "template"
+      ? { rejected: { headline: outcome.headline, lead: outcome.lead } }
+      : {}),
     facts,
   };
 }

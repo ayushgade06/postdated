@@ -248,6 +248,9 @@ describe("the number check", () => {
       note: "Template (the Editor wrote 17, which is not in the facts).",
     });
     expect(madeUp.headline).toBe(templateText(facts).headline);
+    const kept = buildReport(facts, { ...good, lead: `${good.lead} It saved 17 hours.` }, "t");
+    expect(kept.rejected?.lead).toContain("17 hours");
+    expect(buildReport(facts, good, "t").rejected).toBeUndefined();
     expect(chooseText(facts, { ...good, headline: "word ".repeat(13) }).note).toContain("headline was over 12 words");
     expect(chooseText(facts, { ...good, lead: "word ".repeat(61) }).note).toContain("lead was over 60 words");
     expect(chooseText(facts, { kind: "skipped", reason: NO_MODEL_KEY }).note).toBe("Template (no model key).");
