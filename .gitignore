@@ -3,5 +3,6 @@ coverage/
 dist/
 .env
 runs/
+site/
 .tirion/
 .agents/

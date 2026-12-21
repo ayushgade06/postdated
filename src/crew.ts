@@ -23,10 +23,11 @@ import {
   type SweepPayload,
   sweepPayloadSchema,
 } from "./queue.js";
-import { type Health, type LockServer, PortInUseError } from "./server.js";
+import { nextLocalTime, reportFiles, writeReport } from "./report.js";
+import { type Health, type LockServer, PortInUseError, type ServerApi } from "./server.js";
 import type { SonarClient } from "./sonar.js";
 import { localPath, type PrepareOutcome, type RunFn, record } from "./targets.js";
-import { jobSpan, tracedFileSink } from "./tracing.js";
+import { futureAgiOn, jobSpan, tracedFileSink } from "./tracing.js";
 
 /** The Detective and Tirion: present in a real crew, absent in most tests (then no bomb is handed on). */
 export interface FixingDeps {
@@ -82,7 +83,7 @@ export interface CrewDeps {
   removeFile: (path: string) => void;
   writeFile: (path: string, text: string) => void;
   onSignal: (handler: () => void) => () => void;
-  startServer: (port: number, health: () => Health) => Promise<LockServer>;
+  startServer: (port: number, health: () => Health, api?: ServerApi) => Promise<LockServer>;
   openQueue: (o: QueueOptions) => Queue;
   out: (line: string) => void;
   timings: Timings;
@@ -111,6 +112,8 @@ export interface ShiftOptions {
   extra?: Record<string, string> | undefined;
   /** The command a person typed: written as one `manual` event once the shift is known. */
   manual?: { command: string; options: Record<string, unknown> } | undefined;
+  /** `HH:MM` host time: the morning report is written then, even mid-sweep. Unset, no report is written. */
+  reportAt?: string | undefined;
 }
 
 export interface Shared {
@@ -298,7 +301,11 @@ export async function runShift(
   let server = shared.server;
   if (!server) {
     try {
-      server = await deps.startServer(o.port ?? config.port, () => ({ ok: true, ...health }));
+      server = await deps.startServer(o.port ?? config.port, () => ({ ok: true, ...health }), {
+        ledger,
+        config,
+        dataDir,
+      });
     } catch (error) {
       if (error instanceof PortInUseError) {
         deps.out(error.message);
@@ -314,6 +321,7 @@ export async function runShift(
   let trace: TraceSink | undefined;
   let tirion: Promise<Supervised> | undefined;
   let signalled = false;
+  let reporting: Promise<void> | undefined;
   const offSignal = deps.onSignal(() => {
     signalled = true;
   });
@@ -339,7 +347,16 @@ export async function runShift(
     if (o.manual) ledger.addManual(o.manual.command, o.manual.options);
     const log: NightLog = openNightLog(dataDir, shiftId, deps.now, deps.out);
     const say = (who: Who, what: string, kind: string, data?: Record<string, unknown>) => {
-      ledger.addEvent({ shiftId, at: new Date(deps.now()).toISOString(), level: "info", kind, message: what, data });
+      const targetId = typeof data?.targetId === "string" ? data.targetId : undefined;
+      ledger.addEvent({
+        shiftId,
+        at: new Date(deps.now()).toISOString(),
+        level: "info",
+        kind,
+        message: what,
+        data,
+        ...(targetId ? { targetId } : {}),
+      });
       log.line(who, what);
     };
     const warn = (message: string, data?: Record<string, unknown>) => {
@@ -496,6 +513,7 @@ export async function runShift(
             ? "fail"
             : "pass";
       const data = {
+        targetId: p.targetId,
         day: p.day,
         state,
         kept,
@@ -667,6 +685,14 @@ export async function runShift(
     } as import("./bisector.js").CrewContext;
 
     trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
+    const futureAgi = deps.traceSink ? false : futureAgiOn();
+    ledger.addEvent({
+      shiftId,
+      level: "info",
+      kind: "trace.sink",
+      message: futureAgi ? "agent traces also go to Future AGI" : "agent traces stay on this machine",
+      data: { futureAgi },
+    });
     const fixing = deps.fixing;
     if (fixing) {
       const sink = trace;
@@ -809,7 +835,24 @@ export async function runShift(
     // During the shift.
     let reason: "end" | "done" | "stop";
     let nextBeat = deps.now() + t.heartbeatMs;
+    const reportDue = o.reportAt ? nextLocalTime(o.reportAt, Date.parse(shift.started_at)) : undefined;
+    let reported = deps.fileExists(reportFiles(dataDir, shiftId).json);
+    const sink = trace;
     for (;;) {
+      if (reportDue !== undefined && !reported && deps.now() >= reportDue) {
+        reported = true;
+        reporting = writeReport({
+          ledger,
+          config,
+          dataDir,
+          shiftId,
+          editor: fixing ? { ...fixing.detective, trace: sink } : undefined,
+          now: deps.now,
+        }).then(
+          (r) => say("system", `morning report written: ${r.headline} (${r.writer})`, "report", { writer: r.writer }),
+          (error: Error) => warn(`morning report not written: ${error.message}`),
+        );
+      }
       if (signalled || deps.fileExists(stopFile)) {
         reason = "stop";
         break;
@@ -870,6 +913,7 @@ export async function runShift(
     );
     return { code: 0, shiftId, status: "finished" };
   } finally {
+    await reporting;
     offSignal();
     if (tirion) await tirion.then((s) => s.dispose()).catch(() => undefined);
     if (queue && !shared.queue) queue.close();

@@ -6,12 +6,14 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TraceSink } from "@future-agi/omega-core";
 import type { Finding } from "./agents.js";
+import { ID_PATTERN } from "./api.js";
 import { type ChainServices, diagnoseBomb, findingOf, findingText, fixBomb } from "./chain.js";
 import { runCheck } from "./check.js";
 import { type Config, DEFAULT_CONFIG_FILE, loadConfig, type Target, workDirOf } from "./config.js";
 import type { FixingDeps } from "./crew.js";
 import { type CrewDeps, DEFAULT_TIMINGS, homeLabel, runShift, type ShiftOptions, STOP_FILE } from "./crew.js";
 import { type DoctorExtra, formatChecks, realDeps, runDoctor } from "./doctor.js";
+import { exportSite } from "./export.js";
 import { findOnPath, openSupervisor, type Supervised } from "./fixer.js";
 import { gateTry, mergeTry, openTry, publishTry, rejectTry, sayMerge, sonarTry, syncReport } from "./gatekeeper.js";
 import type { BombRow } from "./ledger.js";
@@ -20,6 +22,7 @@ import { attachEventLog, openNightLog, plural } from "./nightlog.js";
 import { runNightly } from "./nightly.js";
 import { instantFromDay, type ProbeRequest, type ProbeResult, realSpawn, runProbe } from "./probe.js";
 import { openQueue } from "./queue.js";
+import { DEFAULT_REPORT_AT, parseHourMinute, reportMarkdown, writeReport } from "./report.js";
 import { type PortState, probePort, startServer } from "./server.js";
 import { nextPauseMs, sonarClient } from "./sonar.js";
 import { localPath, prepareAll, prepareTarget, type RunFn, treeShaFor } from "./targets.js";
@@ -35,9 +38,10 @@ Commands:
                                noon UTC, or give YYYY-MM-DDTHH:MM:SSZ). Exit 0 if all
                                pass, 3 if any target fails, 1 on void, timeout or error
   shift --hours <h> [--days <d>] [--target <id>]... [--workers <n>] [--until-done] [--port <p>]
-                               sweep every day of the window, unattended; survives a
+        [--report-at <HH:MM>]  sweep every day of the window, unattended; survives a
                                hard kill (run it again to resume) and never repeats a
-                               finished probe
+                               finished probe. Serves the Year Map on http://127.0.0.1:<port>/
+                               and writes the morning report at --report-at (default 07:00)
   nightly --at <HH:MM> --hours <h> [same options as shift]
                                stay on and run one shift every night at HH:MM (host time)
   fix --bomb <id> [--diagnose-only]
@@ -47,6 +51,12 @@ Commands:
   ship --bomb <id>             take one bomb through the whole chain: a fix try (unless one
                                waits), the time gate, push and pull request on its mirror,
                                the SonarQube gate, then merge (tests only) or a person
+  report [--format md] [--shift <id>]
+                               write The Postdate (the morning report) of the newest or given
+                               shift to runs/<shift>/report.md and report.json, and print it
+  export --out <dir> [--shift <id>]
+                               write a static copy of the newest or given shift's pages and
+                               data that works without the server (GitHub Pages)
   stop [--port <p>]            stop the running shift or nightly and wait until it is gone
   help                         show this text
 
@@ -311,7 +321,7 @@ async function commandCheck(args: string[], io: Io, cwd: string, deps: CommandDe
 }
 
 const SHIFT_SPEC = {
-  values: ["hours", "days", "workers", "port", "config"],
+  values: ["hours", "days", "workers", "port", "config", "report-at"],
   multi: ["target"],
   flags: ["until-done"],
 } as const;
@@ -326,7 +336,64 @@ function shiftOptionsOf(parsed: ParsedArgs): Omit<ShiftOptions, "manual"> {
     workers: numberOption(parsed.values, "workers", isInt(1, 32), "a whole number from 1 to 32"),
     port: numberOption(parsed.values, "port", isInt(1, 65_535), "a port number"),
     untilDone: parsed.flags.has("until-done"),
+    reportAt: reportAtOf(parsed.values),
   };
+}
+
+function reportAtOf(values: Record<string, string>): string {
+  const text = values["report-at"] ?? DEFAULT_REPORT_AT;
+  if (!parseHourMinute(text)) throw new UsageError(`--report-at must be HH:MM (00:00 to 23:59), got ${text}`);
+  return text;
+}
+
+async function commandExport(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, { values: ["out", "shift", "config"] });
+  const out = parsed.values.out;
+  if (!out) throw new UsageError("export needs --out <dir>");
+  const wanted = parsed.values.shift;
+  if (wanted !== undefined && !ID_PATTERN.test(wanted))
+    throw new UsageError(`--shift must be a shift id, got ${wanted}`);
+  return withLedger(parsed.values, cwd, deps, async (config, baseDir, ledger) => {
+    const files = exportSite({
+      ledger,
+      config,
+      dataDir: dataDirOf(config, baseDir),
+      shiftId: wanted,
+      out: resolve(cwd, out),
+      now: deps.now,
+    });
+    io.out(`${files.map((f) => `${f}\n`).join("")}wrote ${files.length} files to ${resolve(cwd, out)}\n`);
+    return 0;
+  });
+}
+
+async function commandReport(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, { values: ["format", "shift", "config"] });
+  const format = parsed.values.format ?? "json";
+  if (format !== "json" && format !== "md") throw new UsageError(`--format must be md or json, got ${format}`);
+  const wanted = parsed.values.shift;
+  if (wanted !== undefined && !ID_PATTERN.test(wanted))
+    throw new UsageError(`--shift must be a shift id, got ${wanted}`);
+  return withLedger(parsed.values, cwd, deps, async (config, baseDir, ledger) => {
+    const shift = wanted ? ledger.getShift(wanted) : ledger.newestShift();
+    if (!shift) {
+      io.err(wanted ? `No shift ${wanted}\n` : "No shift yet. Run: postdated shift --hours 8\n");
+      return 1;
+    }
+    const dataDir = dataDirOf(config, baseDir);
+    const detective = deps.fixing?.(config)?.detective;
+    const trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shift.id, "trace.json"));
+    const report = await writeReport({
+      ledger,
+      config,
+      dataDir,
+      shiftId: shift.id,
+      editor: detective ? { ...detective, trace } : undefined,
+      now: deps.now,
+    });
+    io.out(format === "md" ? reportMarkdown(report) : `${JSON.stringify(report, null, 2)}\n`);
+    return 0;
+  });
 }
 
 function manualOptions(parsed: ParsedArgs): Record<string, unknown> {
@@ -791,6 +858,8 @@ export async function main(
     if (command === "stop") return await commandStop(rest, io, cwd, commands);
     if (command === "fix") return await commandFix(rest, io, cwd, commands);
     if (command === "ship") return await commandShip(rest, io, cwd, commands);
+    if (command === "report") return await commandReport(rest, io, cwd, commands);
+    if (command === "export") return await commandExport(rest, io, cwd, commands);
   } catch (error) {
     io.err(`${(error as Error).message}\n`);
     if (error instanceof UsageError) io.err(USAGE);

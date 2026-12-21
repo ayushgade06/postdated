@@ -102,7 +102,11 @@ export async function runNightly(
   const health = { shift: null as string | null, lastHeartbeat: null as string | null };
   let server: Shared["server"];
   try {
-    server = await deps.startServer(o.port ?? config.port, () => ({ ok: true, ...health }));
+    server = await deps.startServer(o.port ?? config.port, () => ({ ok: true, ...health }), {
+      ledger,
+      config,
+      dataDir: resolve(baseDir, config.dataDir),
+    });
   } catch (error) {
     if (error instanceof PortInUseError) {
       deps.out(error.message);

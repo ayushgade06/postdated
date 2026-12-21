@@ -1,0 +1,496 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { scriptedModel } from "@future-agi/omega-core/testing";
+import { afterEach, describe, expect, it } from "vitest";
+import { BUDGET_USED_UP, NO_MODEL_KEY } from "../src/agents.js";
+import { main, realCommandDeps } from "../src/cli.js";
+import { openLedger } from "../src/ledger.js";
+import {
+  buildReport,
+  calendarYear,
+  capWords,
+  chooseText,
+  currentReport,
+  factNumbers,
+  instantText,
+  MASTHEAD_DATE,
+  nextLocalTime,
+  nextStepFor,
+  numbersIn,
+  parseHourMinute,
+  type ReportFacts,
+  reportFacts,
+  reportMarkdown,
+  runEditor,
+  savedReport,
+  templateText,
+  unknownNumber,
+  weatherLine,
+  wordCount,
+  writeReport,
+} from "../src/report.js";
+import { closeWorlds, START, world } from "./crew-harness.js";
+import { type Fixture, fixtureLedger, MERGED, PASS_TEST, PR_URL, SHIFT } from "./ledger-fixture.js";
+
+const MODEL = "anthropic:claude-sonnet-5-5";
+const usage = { inputTokens: 2_000, outputTokens: 120 };
+const fixtures: Fixture[] = [];
+const dirs: string[] = [];
+afterEach(() => {
+  for (const f of fixtures.splice(0)) {
+    try {
+      f.ledger.close();
+    } catch {
+      // already closed
+    }
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function fixture(): Fixture {
+  const f = fixtureLedger();
+  fixtures.push(f);
+  return f;
+}
+
+let n = 0;
+function editorDeps(turns: Parameters<typeof scriptedModel>[0]["turns"]) {
+  const provider = scriptedModel({ id: MODEL, turns });
+  return {
+    provider,
+    deps: { env: {}, provider, now: () => Date.parse("2026-12-28T07:00:00Z"), randomId: () => `e${++n}` },
+  };
+}
+
+/** A shift of 3 days on one target, every day passing. */
+function quietLedger() {
+  const dir = mkdtempSync(join(tmpdir(), "pd-quiet-"));
+  dirs.push(dir);
+  const ledger = openLedger(join(dir, "postdated.db"));
+  ledger.insertShift({
+    id: "s-quiet",
+    started_at: "2026-12-28T01:00:00.000Z",
+    ended_at: "2026-12-28T02:00:00.000Z",
+    planned_hours: 1,
+    status: "finished",
+    restarts: 0,
+    config_json: JSON.stringify({ firstDay: "2026-12-30", days: 3, targets: ["gym"], workers: 1 }),
+  });
+  for (const day of ["2026-12-30", "2026-12-31", "2027-01-01"]) {
+    ledger.addEvent({
+      shiftId: "s-quiet",
+      level: "info",
+      kind: "day",
+      targetId: "gym",
+      message: "gym passes",
+      data: { day, state: "pass", failing: [] },
+    });
+  }
+  return { dir, ledger };
+}
+
+describe("reportFacts", () => {
+  it("reads every number from the ledger", () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const stats = f.ledger.shiftStats(SHIFT);
+    expect(facts.targets).toEqual(["gym", "beacon"]);
+    expect(facts.window).toEqual({ firstDay: "2026-12-28", lastDay: "2028-01-06", days: 375 });
+    expect(facts.days).toEqual({
+      total: 750,
+      decided: stats.decided,
+      void: stats.void,
+      failing: 4,
+      neverDecided: 750 - stats.decided - stats.void,
+    });
+    expect(facts.days.decided).toBe(9);
+    expect(facts.days.void).toBe(1);
+    expect(facts.probes).toBe(11);
+    expect(facts.restarts).toBe(1);
+    expect(facts.restartTimes).toEqual(["2026-12-28T03:12:00.000Z"]);
+    expect(facts.repeated).toBe(0);
+    expect(facts.bombs).toEqual({ merged: 1, needs_human: 1, parked: 1, dismissed: 2 });
+    expect(facts.tries).toBe(3);
+    expect(facts.merged).toEqual([
+      {
+        bombId: f.ids.merged,
+        target: "gym",
+        breakUtc: MERGED,
+        tests: [PASS_TEST],
+        cause: "The test pass ends at a fixed instant.",
+        pullRequest: PR_URL,
+      },
+    ]);
+    expect(facts.needsYou.map((x) => [x.bombId, x.status])).toEqual([
+      [f.ids.renew, "needs_human"],
+      [f.ids.parked, "parked"],
+    ]);
+    expect(facts.needsYou[1]?.nextStep).toBe(`Set ANTHROPIC_API_KEY and run postdated fix --bomb ${f.ids.parked}.`);
+    expect(facts.open.map((o) => o.bombId)).toEqual([f.ids.renew, f.ids.parked]);
+    expect(facts.modelSpendUsd).toBe(0.004);
+  });
+
+  it("lists the corrections: undecided and void days, flaky and false alarms, rejected tries, restarts, gates", () => {
+    const f = fixture();
+    const c = reportFacts(f.ledger, SHIFT, MODEL).corrections;
+    expect(c).toEqual([
+      "740 of 750 target days were never decided.",
+      "1 day stayed void, two probes void or timed out: gym 2027-05-05.",
+      "False alarm on gym at 2027-01-20T18:51:48Z dismissed: the instant moved: 18:51:48 then 19:02:13.",
+      "Flaky on gym, dismissed because it passes on re-run: flaky t.",
+      `Try 1 for ${f.ids.renew} never reached the gate.`,
+      `Try 1 for ${f.ids.merged} was rejected: G3: still fails at 2027-03-14T12:00:00Z.`,
+      `No model key was set; ${f.ids.parked} was parked.`,
+      "The crew restarted at 03:12:00 UTC on 28 December 2026.",
+      "G6 was not run on any try: not built yet.",
+    ]);
+  });
+
+  it("gives the weather of the first full year: clear, or the first break day of the month", () => {
+    const f = fixture();
+    const w = reportFacts(f.ledger, SHIFT, MODEL).weather;
+    expect(w.year).toBe(2027);
+    expect(w.months.map((m) => m.firstBreak)).toEqual([
+      null,
+      null,
+      "2027-03-01",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(w.months.every((m) => m.inWindow)).toBe(true);
+  });
+
+  it("a night with no finds: nothing breaks, and Corrections says there is nothing to correct", () => {
+    const { ledger } = quietLedger();
+    try {
+      const facts = reportFacts(ledger, "s-quiet", MODEL);
+      expect(facts.corrections).toEqual([]);
+      const report = buildReport(facts, { kind: "skipped", reason: NO_MODEL_KEY }, "2026-12-28T07:00:00.000Z");
+      expect(report.headline).toBe("3 days tested. Nothing breaks.");
+      expect(report.lead).toBe("gym ran on every day from 30 December 2026 to 1 January 2027. No test failed.");
+      const md = reportMarkdown(report);
+      expect(md).toContain("## Corrections\n\nNothing to correct.");
+      expect(md).toContain("Nothing was merged tonight.");
+      expect(md).toContain("Nothing needs you.");
+      expect(report.weatherLine).toBe("Clear all through 2027.");
+      expect(report.facts.weather.months.filter((m) => m.inWindow)).toHaveLength(1);
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("a shift run again over kept days reports the earlier bombs that hold them", () => {
+    const f = fixture();
+    f.ledger.insertShift({
+      id: "s-again",
+      started_at: "2026-12-29T01:00:00.000Z",
+      ended_at: "2026-12-29T02:00:00.000Z",
+      planned_hours: 1,
+      status: "finished",
+      restarts: 0,
+      config_json: JSON.stringify({ firstDay: "2027-03-14", days: 2, targets: ["gym"], workers: 1 }),
+    });
+    for (const day of ["2027-03-14", "2027-03-15"]) {
+      f.ledger.addEvent({
+        shiftId: "s-again",
+        level: "info",
+        kind: "day",
+        targetId: "gym",
+        message: "gym fails",
+        data: { day, state: "fail", kept: true, failing: [PASS_TEST] },
+      });
+    }
+    const facts = reportFacts(f.ledger, "s-again", MODEL);
+    expect(facts.merged.map((m) => m.bombId)).toEqual([f.ids.merged]);
+    expect(facts.bombs).toEqual({ merged: 1 });
+    expect(templateText(facts).headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+  });
+
+  it("refuses an unknown shift", () => {
+    const f = fixture();
+    expect(() => reportFacts(f.ledger, "nope", MODEL)).toThrow("No shift nope");
+  });
+});
+
+describe("the number check", () => {
+  it("finds digits with and without separators and the words zero to twenty", () => {
+    expect(numbersIn("At 09:30:00 UTC on 14 March 2027, 2,190 probes; twelve tests and Twenty-one")).toEqual([
+      9, 30, 0, 14, 2027, 2190, 12, 20, 1,
+    ]);
+    expect(numbersIn("1,23 and 1,2345 and $0.05")).toEqual([1, 23, 1, 2345, 0, 5]);
+    expect(numbersIn("someone tenfold")).toEqual([]);
+    expect(unknownNumber("seven tests", new Set([7]))).toBeUndefined();
+    expect(unknownNumber("17 tests", new Set([7]))).toBe(17);
+    expect(factNumbers({ a: [1, 234], b: "2027-03-14T09:30:00Z" })).toEqual(new Set([1, 234, 2027, 3, 14, 9, 30, 0]));
+  });
+
+  it("throws away the Editor's text when a number is made up, too long, or the model gave nothing", () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const good = {
+      kind: "written" as const,
+      headline: "A pass that would have expired in March will not.",
+      lead: "At 09:30:00 UTC on 14 March 2027, one test of gym would have failed: the test pass ended at a fixed instant. The fix was merged.",
+    };
+    expect(chooseText(facts, good)).toMatchObject({ writer: "editor", headline: good.headline });
+    const madeUp = chooseText(facts, { ...good, lead: `${good.lead} It saved 17 hours.` });
+    expect(madeUp).toMatchObject({
+      writer: "template",
+      note: "Template (the Editor wrote 17, which is not in the facts).",
+    });
+    expect(madeUp.headline).toBe(templateText(facts).headline);
+    const kept = buildReport(facts, { ...good, lead: `${good.lead} It saved 17 hours.` }, "t");
+    expect(kept.rejected?.lead).toContain("17 hours");
+    expect(buildReport(facts, good, "t").rejected).toBeUndefined();
+    expect(chooseText(facts, { ...good, headline: "word ".repeat(13) }).note).toContain("headline was over 12 words");
+    expect(chooseText(facts, { ...good, lead: "word ".repeat(61) }).note).toContain("lead was over 60 words");
+    expect(chooseText(facts, { kind: "skipped", reason: NO_MODEL_KEY }).note).toBe("Template (no model key).");
+  });
+
+  it("keeps the template within its limits and every number in it from the facts", () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const t = templateText(facts);
+    expect(t.headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+    expect(t.lead).toBe(
+      `At 09:30:00 UTC on 14 March 2027, 1 test of gym would have started to fail. The fix was merged: ${PR_URL}. The test pass ends at a fixed instant.`,
+    );
+    expect(wordCount(t.headline)).toBeLessThanOrEqual(12);
+    expect(unknownNumber(`${t.headline} ${t.lead}`, factNumbers(facts))).toBeUndefined();
+    const open: ReportFacts = { ...facts, merged: [] };
+    expect(templateText(open).headline).toBe("2 time bombs found. None fixed yet.");
+    expect(templateText({ ...open, open: [] }).headline).toBe("4 days fail. No bomb pinned yet.");
+    const quiet = { ...open, open: [], days: { ...open.days, failing: 0 } };
+    expect(templateText(quiet).headline).toBe("9 of 750 days tested. Nothing breaks so far.");
+    expect(templateText({ ...quiet, days: { ...quiet.days, failing: 1 } }).headline).toBe(
+      "1 day fails. No bomb pinned yet.",
+    );
+    expect(capWords("a b c, d", 3)).toBe("a b c.");
+  });
+});
+
+describe("the Editor", () => {
+  it("writes the headline and lead, records the call, and the report says so", async () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const answer = {
+      headline: "A gym pass will not expire on 14 March 2027.",
+      lead: "At 09:30:00 UTC on 14 March 2027 one test of gym would have failed. The fix was merged.",
+    };
+    const e = editorDeps([{ content: JSON.stringify(answer), usage }]);
+    const outcome = await runEditor({ ledger: f.ledger, model: MODEL, budgetUsd: 1, shiftId: SHIFT }, facts, e.deps);
+    expect(outcome).toEqual({ kind: "written", ...answer });
+    const calls = f.ledger.db
+      .prepare("SELECT role, bomb_id, input_tokens, cost_usd, outcome FROM model_calls WHERE role = 'editor'")
+      .all();
+    expect(calls).toEqual([
+      { role: "editor", bomb_id: null, input_tokens: 2000, cost_usd: (2000 * 2 + 120 * 10) / 1e6, outcome: "ok" },
+    ]);
+    const report = buildReport(facts, outcome, "2026-12-28T07:00:00.000Z");
+    expect(report.writer).toBe("editor");
+    expect(reportMarkdown(report)).toContain("Written by the Editor (a model)");
+  });
+
+  it("makes no call without a key or past the budget, and the template is used", async () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const e = editorDeps([{ content: "{}", usage }]);
+    const noKey = await runEditor({ ledger: f.ledger, model: MODEL, budgetUsd: 1, shiftId: SHIFT }, facts, {
+      ...e.deps,
+      provider: undefined,
+    } as never);
+    expect(noKey).toEqual({ kind: "skipped", reason: NO_MODEL_KEY });
+    const broke = await runEditor({ ledger: f.ledger, model: MODEL, budgetUsd: 0.004, shiftId: SHIFT }, facts, e.deps);
+    expect(broke).toEqual({ kind: "skipped", reason: BUDGET_USED_UP });
+    expect(e.provider.calls).toBe(0);
+  });
+
+  it("falls back on a bad answer and records it", async () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    const ctx = { ledger: f.ledger, model: MODEL, budgetUsd: 1, shiftId: SHIFT };
+    const bad = editorDeps([
+      { content: "nope", usage },
+      { content: "still nope", usage },
+    ]);
+    expect(await runEditor(ctx, facts, bad.deps)).toEqual({
+      kind: "skipped",
+      reason: "the Editor gave bad JSON twice",
+    });
+    const extra = editorDeps([{ content: JSON.stringify({ headline: "h", lead: "l", extra: 1 }), usage }]);
+    expect((await runEditor(ctx, facts, extra.deps)).kind).toBe("skipped");
+    const outcomes = (
+      f.ledger.db.prepare("SELECT outcome FROM model_calls WHERE role = 'editor' ORDER BY at, id").all() as {
+        outcome: string;
+      }[]
+    ).map((r) => r.outcome);
+    expect(outcomes).toContain("bad_json");
+  });
+});
+
+describe("the report files", () => {
+  it("writes report.json and report.md; the API reuses the written headline with fresh facts", async () => {
+    const f = fixture();
+    const config = { model: MODEL, limits: { modelBudgetUsd: 1 } } as never;
+    const report = await writeReport({
+      ledger: f.ledger,
+      config,
+      dataDir: f.dataDir,
+      shiftId: SHIFT,
+      editor: undefined,
+      now: () => Date.parse("2026-12-28T07:00:00Z"),
+    });
+    expect(report.masthead).toBe(MASTHEAD_DATE);
+    expect(report.writerNote).toBe("Template (no model access).");
+    const md = readFileSync(join(f.dataDir, SHIFT, "report.md"), "utf8");
+    const order = [
+      "# The Postdate",
+      "Friday 1 January 2027",
+      "## gym would have failed",
+      "## The weather",
+      "## Fixed overnight",
+      "## Needs you",
+      "## Corrections",
+      "## The numbers",
+    ];
+    const at = order.map((h) => md.indexOf(h));
+    expect(at.every((p) => p >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(md).toContain("Clear until 28 February, then red.");
+    expect(md).toContain("| clear | clear | storm 1 | clear |");
+    expect(md).toContain("11 probes · 9 of 750 days decided · 3 bombs · 3 tries · 1 restart · 0 repeated probes");
+    expect(savedReport(f.dataDir, SHIFT)?.headline).toBe(report.headline);
+    const api = currentReport(f.ledger, f.dataDir, SHIFT, MODEL, Date.parse("2026-12-28T08:00:00Z"));
+    expect(api.deliveredAt).toBe("2026-12-28T07:00:00.000Z");
+    expect(() => currentReport(f.ledger, f.dataDir, "s-other", MODEL, 0)).toThrow("No shift s-other");
+  });
+
+  it("ignores a broken report file", () => {
+    const f = fixture();
+    writeFileSync(join(f.dataDir, SHIFT, "report.json"), "{");
+    expect(savedReport(f.dataDir, SHIFT)).toBeUndefined();
+    writeFileSync(join(f.dataDir, SHIFT, "report.json"), JSON.stringify({ headline: 1 }));
+    expect(savedReport(f.dataDir, SHIFT)).toBeUndefined();
+    expect(currentReport(f.ledger, f.dataDir, SHIFT, MODEL, 0).writer).toBe("template");
+  });
+
+  it("postdated report writes and prints the newest shift's report", async () => {
+    const f = fixture();
+    f.ledger.close();
+    const target = (id: string) => ({
+      id,
+      origin: "local:sample",
+      licence: "Apache-2.0",
+      baseImage: "node:22-bookworm",
+      install: "true",
+      test: "node --test --test-reporter-destination=$PD_JUNIT {files}",
+    });
+    writeFileSync(
+      join(f.dir, "postdated.config.json"),
+      JSON.stringify({ dataDir: "runs", targets: [target("gym"), target("beacon")] }),
+    );
+    const { fixing: _fixing, ...commands } = realCommandDeps;
+    let out = "";
+    let err = "";
+    const io = { out: (t: string) => (out += t), err: (t: string) => (err += t) };
+    expect(
+      await main(["report", "--format", "md"], io, undefined, f.dir, {
+        ...commands,
+        traceSink: () => ({ record: async () => {} }) as never,
+      }),
+    ).toBe(0);
+    expect(out).toContain("# The Postdate");
+    expect(existsSync(join(f.dataDir, SHIFT, "report.json"))).toBe(true);
+    out = "";
+    expect(
+      await main(["report", "--shift", SHIFT], io, undefined, f.dir, {
+        ...commands,
+        traceSink: () => ({ record: async () => {} }) as never,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(out).shiftId).toBe(SHIFT);
+    expect(await main(["report", "--shift", "nope"], io, undefined, f.dir, commands)).toBe(1);
+    expect(err).toContain("No shift nope");
+    expect(await main(["report", "--format", "pdf"], io, undefined, f.dir, commands)).toBe(1);
+    expect(await main(["report", "--shift", "BAD"], io, undefined, f.dir, commands)).toBe(1);
+  });
+});
+
+describe("the report at its hour", () => {
+  afterEach(() => closeWorlds());
+
+  it("writes the report at --report-at while the shift runs, once, with the template when there is no model", async () => {
+    const w = world();
+    const due = new Date(START + 5 * 60_000);
+    const at = `${String(due.getHours()).padStart(2, "0")}:${String(due.getMinutes()).padStart(2, "0")}`;
+    const outcome = await w.shift({
+      days: 3,
+      targets: ["gym"],
+      workers: 1,
+      untilDone: false,
+      hours: 0.2,
+      reportAt: at,
+    });
+    const id = outcome.shiftId as string;
+    const report = JSON.parse(readFileSync(join(w.dataDir, id, "report.json"), "utf8"));
+    expect(report).toMatchObject({ shiftId: id, writer: "template", headline: "3 days tested. Nothing breaks." });
+    expect(Date.parse(report.deliveredAt)).toBeGreaterThanOrEqual(due.getTime());
+    expect(w.nightLog(id).match(/morning report written/g)).toHaveLength(1);
+  });
+
+  it("writes no report without --report-at", async () => {
+    const w = world();
+    const outcome = await w.shift({ days: 2, targets: ["gym"], workers: 1 });
+    expect(existsSync(join(w.dataDir, outcome.shiftId as string, "report.json"))).toBe(false);
+  });
+});
+
+describe("small helpers", () => {
+  it("names the next step of each kind of bomb", () => {
+    expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, "u", MODEL)).toBe(
+      "Review u and merge or close it: the fix changes product code.",
+    );
+    expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, null, MODEL)).toContain(
+      "postdated ship --bomb b1",
+    );
+    expect(nextStepFor({ id: "b1", status: "parked", dismiss_reason: BUDGET_USED_UP }, null, MODEL)).toContain(
+      "limits.modelBudgetUsd",
+    );
+    expect(nextStepFor({ id: "b1", status: "parked", dismiss_reason: "no fix after 3 tries" }, null, MODEL)).toContain(
+      "fix it by hand",
+    );
+  });
+
+  it("picks the calendar year and words the weather", () => {
+    expect(calendarYear("2027-01-01", "2027-12-31")).toBe(2027);
+    expect(calendarYear("2026-12-21", "2027-12-30")).toBe(2027);
+    expect(calendarYear("2026-03-01", "2026-04-01")).toBe(2026);
+    const base = { weather: { year: 2027, months: [] } } as unknown as ReportFacts;
+    expect(weatherLine(base)).toContain("No forecast");
+    expect(
+      weatherLine({
+        ...base,
+        weather: { year: 2027, months: [{ month: "2027-01", inWindow: true, firstBreak: "2027-01-01" }] },
+      }),
+    ).toBe("Red from 1 January.");
+    expect(instantText("2027-08-05T00:00:00Z")).toBe("00:00:00 UTC on 5 August 2027");
+  });
+
+  it("parses HH:MM and finds the next one in host time", () => {
+    expect(parseHourMinute("07:00")).toEqual({ hour: 7, minute: 0 });
+    expect(parseHourMinute("24:00")).toBeUndefined();
+    const at = new Date(2026, 11, 28, 1, 0).getTime();
+    expect(nextLocalTime("07:00", at)).toBe(new Date(2026, 11, 28, 7, 0).getTime());
+    expect(nextLocalTime("00:30", at)).toBe(new Date(2026, 11, 29, 0, 30).getTime());
+    expect(() => nextLocalTime("7", at)).toThrow("Not HH:MM");
+  });
+});

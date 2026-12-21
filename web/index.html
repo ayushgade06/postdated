@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-mode="live">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/" />
+    <title>Postdated</title>
+    <meta name="description" content="Postdated runs a project's tests on every day of next year and finds the second they break." />
+    <link rel="preload" href="fonts/big-shoulders-display-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="masthead-bar">
+      <p class="brand"><a href="./">POSTDATED</a></p>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="./" data-route="map">Year Map</a></li>
+          <li><a href="report" data-route="report">The Postdate</a></li>
+          <li><a href="proof" data-route="proof">Proof</a></li>
+          <li><a href="https://github.com/ayushgade06/postdated">Source</a></li>
+        </ul>
+      </nav>
+      <p class="shift-line" id="shift-line">Shift ·</p>
+    </header>
+    <p class="recording" id="recording" hidden></p>
+    <main id="main" tabindex="-1">
+      <noscript><p class="notice">This page needs JavaScript to read the night's results.</p></noscript>
+    </main>
+  </body>
+</html>

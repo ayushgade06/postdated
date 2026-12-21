@@ -307,12 +307,7 @@ export async function pullRequestGate(
   if (status.status === "NONE") reasons.push("G7: the pull request has no SonarQube quality gate");
   for (const cond of status.conditions) {
     if (cond.status !== "ERROR") continue;
-    reasons.push(
-      `G7: quality gate condition ${cond.metricKey} failed: ${cond.actualValue ?? "?"} (${cond.comparator ?? ""} ${cond.errorThreshold ?? ""})`.replace(
-        /\s+\)/,
-        ")",
-      ),
-    );
+    reasons.push(conditionReason(cond));
   }
   const issues = parse(
     issuesSchema,
@@ -329,6 +324,17 @@ export async function pullRequestGate(
   }
   if (reasons.length === 0) reasons.push(`G7: quality gate is ${status.status}`);
   return { kind: "fail", reasons };
+}
+
+/** One failed gate condition as feedback; the threshold part leaves out what SonarQube did not send. */
+export function conditionReason(cond: {
+  metricKey: string;
+  actualValue?: string | null | undefined;
+  comparator?: string | null | undefined;
+  errorThreshold?: string | null | undefined;
+}): string {
+  const threshold = [cond.comparator, cond.errorThreshold].filter((p) => p !== undefined && p !== null && p !== "");
+  return `G7: quality gate condition ${cond.metricKey} failed: ${cond.actualValue ?? "?"} (${threshold.join(" ")})`;
 }
 
 /** The pause before the next look: grows with the time already waited, from 15 s up to 5 min. */
