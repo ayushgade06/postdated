@@ -18,6 +18,7 @@ import {
   parseScriptOutput,
   processEnv,
   realSpawn,
+  runnerFilter,
   runProbe,
   type SpawnHandle,
   type SpawnOptions,
@@ -147,7 +148,7 @@ describe("instantFromDay", () => {
 });
 
 describe("scope", () => {
-  it.each(["../x", "test/../../etc/passwd", "$(rm -rf /)", "a b", "test/a.js;id", "/etc/passwd", "-rf", "`id`", ""])(
+  it.each(["../x", "test/../../etc/passwd", "/etc/passwd", "-rf", "", "a//b", "./a", "a\\b", "a\nb"])(
     "rejects %j",
     (entry) => {
       expect(() => validateScope([entry])).toThrow(ProbeError);
@@ -158,19 +159,46 @@ describe("scope", () => {
     expect(() => validateScope(["test/a.test.js", "src/@x/b+c_d-e.spec.ts"])).not.toThrow();
   });
 
-  it("accepts the brackets of Next.js route folders, and still rejects the rest", () => {
-    expect(() => validateScope([HERO_FILE, "src/app/(marketing)/page.test.tsx"])).not.toThrow();
-    for (const bad of [
-      "[id]/../x",
-      "/[id]/a.ts",
-      "-[id]",
-      "src/[id]/a b.ts",
-      "src/(a)|id.ts",
-      "src/{a}.ts",
-      "src/*.ts",
-    ]) {
+  it("accepts any legal relative path (brackets, parentheses, spaces, globs, unicode), and still rejects the rest", () => {
+    expect(() =>
+      validateScope([
+        HERO_FILE,
+        "src/app/(marketing)/page.test.tsx",
+        "test/my file (copy).test.js",
+        "src/*?{a}.ts",
+        "test/café.test.js",
+        "a..b.test.js",
+      ]),
+    ).not.toThrow();
+    for (const bad of ["[id]/../x", "/[id]/a.ts", "-[id]"]) {
       expect(() => validateScope([bad]), bad).toThrow(ProbeError);
     }
+  });
+
+  it("turns each file into the filter of its runner: a glob for node --test, a regex for Jest, a path for Vitest", () => {
+    const node = "node --test --test-reporter=junit {files}";
+    expect(runnerFilter(node, HERO_FILE)).toBe(
+      "src/app/api/scheduled-sessions/[[]id[]]/contributions/__tests__/route.test.ts",
+    );
+    expect(runnerFilter(node, "test/a b (copy)*?.test.js")).toBe("test/a b [(]copy[)][*][?].test.js");
+    expect(runnerFilter(node, "test/a{c,d}!.test.js")).toBe("test/a?c,d??.test.js");
+    expect(runnerFilter("npx jest --ci --outputFile=$PD_JUNIT {files}", "src/[id]/a.test.ts")).toBe(
+      "src/\\[id\\]/a\\.test\\.ts",
+    );
+    expect(runnerFilter("npx vitest run {files}", HERO_FILE)).toBe(HERO_FILE);
+    const vitest = "npx vitest run --reporter=junit --outputFile=$PD_JUNIT {files}";
+    expect(testCommand(target({ test: vitest }), [HERO_FILE, "test/a b (c).test.ts"])).toBe(
+      `npx vitest run --reporter=junit --outputFile=$PD_JUNIT '${HERO_FILE}' 'test/a b (c).test.ts'`,
+    );
+    expect(testCommand(target(), ["test/it's [x].test.js"])).toMatch(/ 'test\/it'\\''s \[\[\]x\[\]\]\.test\.js'$/);
+  });
+
+  it("keeps a path with a space, parentheses and shell characters literal in the real script", () => {
+    const file = "test/a b (copy) $(id) `id`;|.test.js";
+    const command = testCommand(target({ test: "printf '%s\\n' {files} > $PD_JUNIT" }), [file]);
+    if (!shWorks) return; // no working POSIX shell on this host; CI (Linux) runs the rest
+    const sh = spawnSync("sh", ["-c", buildScript({ command, workdir: "." })], { encoding: "utf8" });
+    expect(parseScriptOutput(sh.stdout).junit).toBe(file);
   });
 
   it("puts a bracketed path into the real script single-quoted, so the shell takes it literally", () => {
@@ -487,7 +515,7 @@ describe("runProbe with the docker runner", () => {
     const { deps, calls } = fakeDeps({ code: 0, stdout: stdout(), stderr: "" });
     const { image: _image, ...noImage } = request();
     await expect(runProbe(noImage, deps)).rejects.toThrow(/postdated prepare/);
-    await expect(runProbe(request({ scope: ["$(rm -rf /)"] }), deps)).rejects.toThrow(ProbeError);
+    await expect(runProbe(request({ scope: ["../etc/passwd"] }), deps)).rejects.toThrow(ProbeError);
     await expect(runProbe(request({ atUtc: "soon" }), deps)).rejects.toThrow(RangeError);
     expect(calls).toHaveLength(0);
   });

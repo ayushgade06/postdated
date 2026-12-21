@@ -144,6 +144,29 @@ export interface ModelCallRow {
 export type BombStatus =
   "suspected" | "confirmed" | "dismissed" | "diagnosed" | "fixing" | "gated" | "merged" | "parked" | "needs_human";
 
+/** States of a bomb that two bisects confirmed, whatever happened to it since (not suspected, not dismissed). */
+export const CONFIRMED_STATUSES: readonly BombStatus[] = [
+  "confirmed",
+  "diagnosed",
+  "fixing",
+  "gated",
+  "merged",
+  "parked",
+  "needs_human",
+];
+
+/** The confirmed bombs (see `CONFIRMED_STATUSES`) and the dismissed ones in a count by state. */
+export function confirmedAndDismissed(byStatus: Readonly<Record<string, number>>): {
+  confirmed: number;
+  dismissed: number;
+} {
+  let confirmed = 0;
+  for (const [status, n] of Object.entries(byStatus)) {
+    if ((CONFIRMED_STATUSES as readonly string[]).includes(status)) confirmed += n;
+  }
+  return { confirmed, dismissed: byStatus.dismissed ?? 0 };
+}
+
 /** The reason a flaky test is dismissed with; such a dismissal covers the test for the rest of its shift. */
 export const FLAKY_REASON = "passes on re-run";
 
@@ -489,7 +512,8 @@ export function openLedger(file: string): Ledger {
       OR (b.shift_id = :shift AND b.status = 'dismissed' AND b.dismiss_reason = :flaky))
     LIMIT 1`);
   const bombCounts = db.prepare(`
-    SELECT COALESCE(SUM(status = 'confirmed'), 0) AS confirmed, COALESCE(SUM(status = 'dismissed'), 0) AS dismissed
+    SELECT COALESCE(SUM(status IN (${CONFIRMED_STATUSES.map((s) => `'${s}'`).join(", ")})), 0) AS confirmed,
+      COALESCE(SUM(status = 'dismissed'), 0) AS dismissed
     FROM bombs WHERE shift_id = ?`);
   const filesOf = db.prepare(`
     SELECT f.test_id AS testId, MAX(f.file) AS file FROM failures f JOIN probes p ON p.id = f.probe_id

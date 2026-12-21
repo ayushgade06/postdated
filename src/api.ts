@@ -6,6 +6,8 @@ import { addDays, parseDay, windowDays } from "./calendar.js";
 import type { Config } from "./config.js";
 import {
   type BombRow,
+  CONFIRMED_STATUSES,
+  confirmedAndDismissed,
   FLAKY_REASON,
   type GateRow,
   type Ledger,
@@ -177,6 +179,15 @@ export function bombCountsByStatus(ledger: Ledger, shift: ShiftRow): Record<stri
   return out;
 }
 
+/**
+ * "Bombs confirmed" of a shift, as the heartbeat, the API, the page and the report all say it: every bomb of
+ * the shift confirmed, whatever its state now (fixing, gated, merged, needs_human...), dismissed ones apart.
+ */
+export function shiftBombNumbers(ledger: Ledger, shiftId: string): { confirmed: number; dismissed: number } {
+  const shift = ledger.getShift(shiftId);
+  return shift ? confirmedAndDismissed(bombCountsByStatus(ledger, shift)) : ledger.bombCounts(shiftId);
+}
+
 export function shiftDetail(ctx: ApiContext, id: string) {
   const { ledger, config } = ctx;
   const shift = getShift(ledger, id);
@@ -207,6 +218,7 @@ export function shiftDetail(ctx: ApiContext, id: string) {
     },
     restartTimes: restartTimes(ledger, shift.id),
     bombs: bombCountsByStatus(ledger, shift),
+    bombsConfirmed: shiftBombNumbers(ledger, shift.id).confirmed,
     plug: plugTest(ledger, shift.id),
   };
 }
@@ -815,7 +827,7 @@ export function isPlantedSample(origin: string | null | undefined): boolean {
 }
 
 /** Bomb states that mean the instant was confirmed by two bisects. */
-const CONFIRMED: readonly string[] = ["confirmed", "diagnosed", "fixing", "gated", "merged", "parked", "needs_human"];
+const CONFIRMED: readonly string[] = CONFIRMED_STATUSES;
 
 export interface ForecastItem {
   bomb: string;

@@ -126,16 +126,34 @@ export function faketimeValue(atUtc: string, clock: Clock): string {
 
 // ---------------------------------------------------------------- scope
 
-/** Next.js route folders such as `[id]` and `(group)` need brackets; each entry is single-quoted in the script. */
-const SCOPE_ENTRY = /^[A-Za-z0-9_./@+()[\]-]+$/;
-
-/** Scope entries come from target output: only plain relative paths pass. */
+/**
+ * Scope entries come from target output: any relative path passes (Next.js route folders such as `[id]` and
+ * `(group)`, spaces, unicode), each single-quoted in the script. Refused: absolute, a leading `-`, empty, `.` or
+ * `..` parts, backslashes and control characters.
+ */
 export function validateScope(scope: readonly string[]): void {
   for (const entry of scope) {
-    if (!SCOPE_ENTRY.test(entry) || entry.includes("..") || entry.startsWith("/") || entry.startsWith("-")) {
+    const parts = entry.split("/");
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused here.
+    const odd = /[\u0000-\u001f\u007f\\]/.test(entry) || parts.some((p) => p === "" || p === "." || p === "..");
+    if (odd || entry.startsWith("-")) {
       throw new ProbeError(`Rejected scope entry ${JSON.stringify(entry)}: not a plain relative path`);
     }
   }
+}
+
+/**
+ * One file as the test runner of the command reads it: `node --test` takes a glob, Jest a regular expression,
+ * Vitest (and the rest) a plain path or substring. A path such as `[id]/route.test.ts` must match itself only.
+ */
+export function runnerFilter(command: string, file: string): string {
+  // Node's glob takes no backslash escape (measured, Node 22): `[c]` matches c itself; braces and `!` cannot be
+  // escaped that way, so `?` stands in for them (it matches that one character, or any other in its place).
+  if (/(^|\s)--test(\s|$)/.test(command)) {
+    return file.replaceAll(/[*?[\]()]/g, "[$&]").replaceAll(/[{}!]/g, "?");
+  }
+  if (/(^|[\s/])jest(\s|$)/.test(command)) return file.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return file;
 }
 
 export function shellQuote(value: string): string {
@@ -147,7 +165,7 @@ export function testCommand(target: Pick<Target, "test" | "testFiles">, scope?: 
   let files = target.testFiles;
   if (scope && scope.length > 0) {
     validateScope(scope);
-    files = scope.map(shellQuote).join(" ");
+    files = scope.map((f) => shellQuote(runnerFilter(target.test, f))).join(" ");
   }
   return target.test.replaceAll("{files}", files).trim();
 }

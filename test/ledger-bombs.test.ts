@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { bombId, FLAKY_REASON, type Ledger, openLedger, type ProbeRow } from "../src/ledger.js";
+import { bombId, confirmedAndDismissed, FLAKY_REASON, type Ledger, openLedger, type ProbeRow } from "../src/ledger.js";
 
 const dirs: string[] = [];
 const ledgers: Ledger[] = [];
@@ -130,6 +130,35 @@ describe("bombs", () => {
     l.updateBomb(one, { status: "dismissed" }, AT);
     expect(l.bombCounts("s1")).toEqual({ confirmed: 0, dismissed: 1 });
     expect(l.bombCounts("none")).toEqual({ confirmed: 0, dismissed: 0 });
+  });
+
+  it("counts a bomb as confirmed whatever its state since (fixing, gated, merged, needs_human), not dismissed", () => {
+    const l = fresh();
+    const statuses = ["confirmed", "diagnosed", "fixing", "gated", "merged", "parked", "needs_human"] as const;
+    statuses.forEach((status, i) => {
+      const id = l.saveBomb({
+        shiftId: "s1",
+        targetId: "gym",
+        breakUtc: `2027-0${i + 1}-01T00:00:00Z`,
+        status: "suspected",
+        tests: ["t"],
+        at: AT,
+      }).bomb.id;
+      l.updateBomb(id, { status }, AT);
+    });
+    l.saveBomb({
+      shiftId: "s1",
+      targetId: "gym",
+      breakUtc: "2028-01-01T00:00:00Z",
+      status: "suspected",
+      tests: ["t"],
+      at: AT,
+    });
+    expect(l.bombCounts("s1")).toEqual({ confirmed: 7, dismissed: 0 });
+    expect(confirmedAndDismissed({ fixing: 2, merged: 1, suspected: 4, dismissed: 3 })).toEqual({
+      confirmed: 3,
+      dismissed: 3,
+    });
   });
 });
 

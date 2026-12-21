@@ -21,7 +21,7 @@ import {
 } from "./agents.js";
 import { probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
 import type { Config } from "./config.js";
-import { FLAKY_REASON, type Ledger } from "./ledger.js";
+import { confirmedAndDismissed, FLAKY_REASON, type Ledger } from "./ledger.js";
 import { count, plural } from "./nightlog.js";
 
 export const MASTHEAD_DATE = "Friday 1 January 2027";
@@ -701,9 +701,7 @@ export function reportMarkdown(r: Report): string {
  * that resumed over kept days does not read as if nothing ran.
  */
 export function numbersLine(f: ReportFacts): string {
-  const bombs = Object.entries(f.bombs)
-    .filter(([s]) => s !== "dismissed")
-    .reduce((sum, [, n]) => sum + n, 0);
+  const bombs = confirmedAndDismissed(f.bombs).confirmed;
   const kept = f.days.kept ?? 0;
   const split = kept > 0 ? ` (${count(f.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
   const alarms = f.days.falseAlarm ? ` · ${plural(f.days.falseAlarm, "false-alarm day")}` : "";

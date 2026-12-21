@@ -3,9 +3,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { ChainServices } from "../src/chain.js";
 import type { FixingDeps } from "../src/crew.js";
 import { DENIED_TOOLS, type Supervised } from "../src/fixer.js";
-import { shortReason } from "../src/gatekeeper.js";
+import {
+  GATE_RETRY_MS,
+  gateRetryMs,
+  mergingStopped,
+  noteGateMachinery,
+  ownGateFailures,
+  shortReason,
+} from "../src/gatekeeper.js";
+import { type BombRow, openLedger } from "../src/ledger.js";
 import { realSpawn } from "../src/probe.js";
 import type { SonarClient } from "../src/sonar.js";
 import type { RunFn } from "../src/targets.js";
@@ -65,7 +74,7 @@ const sonar: SonarClient = {
   },
 };
 
-function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number } = {}) {
+function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number; dockerStderr?: string } = {}) {
   const tasks: string[] = [];
   const gh = fakeGh(REPO);
   let mirror = "";
@@ -82,7 +91,11 @@ function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number } = {})
       }
     }
     if (command === "gh") return gh.run(args, options?.input);
-    return { code: args[0] === "build" ? (o.dockerBuild ?? 0) : 0, stdout: "", stderr: "build failed" };
+    return {
+      code: args[0] === "build" ? (o.dockerBuild ?? 0) : 0,
+      stdout: "",
+      stderr: o.dockerStderr ?? "ERROR: failed to solve: lstat /src/app/api/x: no such file or directory",
+    };
   };
   let n = 0;
   const fixing: FixingDeps = {
@@ -212,17 +225,88 @@ describe("the gatekeeper in the crew chain", () => {
     );
   }, 120_000);
 
-  it("stops merging for the night after two gates in a row could not run", async () => {
+  it("holds a gate broken by the bomb's own fix against that bomb only: backs off, then needs_human after 3", async () => {
     const g = gateWorld("test", { dockerBuild: 1 });
     const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
     const id = outcome.shiftId as string;
     const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
-    expect(g.w.ledger.getBomb(b)?.status).toBe("fixing");
+    const bomb = g.w.ledger.getBomb(b);
+    expect(bomb?.status).toBe("needs_human");
+    expect(bomb?.dismiss_reason).toMatch(/^the gate could not run 3 times because of its fix: gate image build failed/);
     expect(g.gh.calls).toEqual([]);
-    expect(
-      logLines(g.w.nightLog(id)).some((l) => l.startsWith("gatekeeper   STOP: two gates in a row could not run")),
-    ).toBe(true);
+    const lines = logLines(g.w.nightLog(id));
+    expect(lines.some((l) => l.includes("STOP"))).toBe(false);
+    const retries = lines.filter((l) => l.startsWith(`gatekeeper   ${b} try 1: the gate could not run (its fix`));
+    expect(retries.map((l) => /tried again in (\d+) minutes$/.exec(l)?.[1])).toEqual(["2", "5"]);
+    expect(retries[0]).toContain("its fix, 1 of 3: gate image build failed");
+    expect(lines).toEqual(
+      expect.arrayContaining([expect.stringMatching(new RegExp(`^gatekeeper   ${b}: the gate could not run 3 times`))]),
+    );
   }, 120_000);
+
+  it("retries a gate broken outside the bomb with a back-off, and one bomb alone never stops the night", async () => {
+    const g = gateWorld("test", {
+      dockerBuild: 1,
+      dockerStderr: "ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+    });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
+    expect(g.w.ledger.getBomb(b)?.status).toBe("fixing");
+    const lines = logLines(g.w.nightLog(id));
+    expect(lines.some((l) => l.includes("STOP"))).toBe(false);
+    const waits = lines
+      .filter((l) => l.startsWith(`gatekeeper   ${b} try 1: the gate could not run (outside the bomb`))
+      .map((l) => /tried again in (\d+) minutes$/.exec(l)?.[1]);
+    expect(waits.slice(0, 3)).toEqual(["2", "5", "10"]);
+    expect(new Set(waits.slice(2))).toEqual(new Set(["10"]));
+  }, 120_000);
+
+  it("stops the night only when gates of two different bombs in a row could not run for a reason outside them", () => {
+    const ledger = openLedger(":memory:");
+    const said: string[] = [];
+    const s = {
+      ledger,
+      shiftId: "s1",
+      say: (_who: string, what: string) => said.push(what),
+    } as unknown as ChainServices;
+    const bomb = (id: string) => ({ id, target_id: "gym" }) as BombRow;
+    const outside = { reason: "Cannot connect to the Docker daemon", blame: "outside" as const };
+    const own = { reason: "gate image build failed: lstat", blame: "bomb" as const };
+    // One bomb, outside twice: no stop. Its own broken fix, between or after: never counts.
+    noteGateMachinery(s, bomb("b1"), outside);
+    noteGateMachinery(s, bomb("b1"), outside);
+    noteGateMachinery(s, bomb("b2"), own);
+    noteGateMachinery(s, bomb("b2"), own);
+    noteGateMachinery(s, bomb("b3"), own);
+    expect(mergingStopped(s)).toBe(false);
+    // A gate that ran breaks the row.
+    noteGateMachinery(s, bomb("b2"));
+    noteGateMachinery(s, bomb("b3"), outside);
+    expect(mergingStopped(s)).toBe(false);
+    // b3 then b1, both outside: stop.
+    noteGateMachinery(s, bomb("b1"), outside);
+    expect(mergingStopped(s)).toBe(false); // `say` is a stub here: the stop is its event, so check what was said
+    expect(said).toEqual([
+      "STOP: gates of two bombs in a row could not run (Cannot connect to the Docker daemon); no more merges this night",
+    ]);
+    ledger.close();
+  });
+
+  it("backs a broken gate off 2, 5, then 10 minutes, and counts only the bomb's own failures toward needs_human", () => {
+    const ledger = openLedger(":memory:");
+    const s = { ledger, shiftId: "s1", say: () => {} } as unknown as ChainServices;
+    const b1 = { id: "b1", target_id: "gym" } as BombRow;
+    const waits: number[] = [];
+    for (const blame of ["bomb", "outside", "bomb", "outside"] as const) {
+      noteGateMachinery(s, b1, { reason: "x", blame });
+      waits.push(gateRetryMs(s, "b1") / 60_000);
+    }
+    expect(waits).toEqual([2, 5, 10, 10]);
+    expect(ownGateFailures(s, "b1")).toBe(2);
+    expect(gateRetryMs(s, "other")).toBe(GATE_RETRY_MS[0]);
+    ledger.close();
+  });
 
   it("says in a few words why a try was turned down", () => {
     expect(shortReason(["G4: fails again 100 years ahead, at x: t"])).toBe("fails again 100 years ahead");
