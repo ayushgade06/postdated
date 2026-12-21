@@ -45,6 +45,23 @@
 - **The plan limit is recognised by its text.** Tirion 0.5.0's help names no exit code or field for a plan limit;
   Postdated looks for limit words in the result JSON and stderr, and a reset time in a `reset*`/`retry_after` field
   or an ISO time in the error.
+- **The number check proves presence, not meaning.** Every number in the Editor's text must occur somewhere in the
+  facts, so a made-up number is caught, but a real number used for the wrong thing passes (live: "Four more bombs
+  remain open" where 4 is the try count and 5 bombs are open).
+- **The weather marks a month red from its first failing day.** Bombs that stay broken for months (gym-pass's card
+  and renewal bombs) make every month "storm 1".
+- **The live view polls.** The event stream reads the ledger once a second, so a line reaches the page up to a second
+  late; the page then reloads days and bombs at most every 3 seconds.
+- **The raw trace is not exported.** Omega's `trace.json` holds Tirion's full briefs and command lines, so the Proof
+  page and the export show only the step list (agent, subject, outcome, duration, tokens, cost); the raw file stays in
+  `runs/<shift>/`. Tirion's own token use is in its result file, not in the trace, so its rows have no tokens.
+- **Whether traces went to Future AGI is known only for M7 shifts.** Older shifts have no `trace.sink` event; the
+  page says it was not recorded.
+- **The page was not checked in a browser by the builder.** Each page answers 200 with the right content type, and
+  `web/app.js` loads in Node under the unit tests, but the console and the layout are for the owner to review.
+- **Two gatekeeper chain tests are flaky under load on Windows.** With the whole suite in parallel, the fake clock in
+  `test/gatekeeper.test.ts` can reach the shift's end before real `git` finishes, and the bomb stays `gated`. This
+  also happens on `main`; the file passes on its own.
 - **A night that was stopped by hand is not run again.** `postdated nightly` resumes a night shift that
   was cut off (still `running`), but a night stopped with `postdated stop` stays stopped; the schedule
   moves on to the next night.
