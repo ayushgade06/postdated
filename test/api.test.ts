@@ -16,10 +16,12 @@ import {
   isPlantedSample,
   pageEvent,
   plugTest,
+  shiftBombNumbers,
   shiftWindow,
   worstState,
 } from "../src/api.js";
 import { FLAKY_REASON } from "../src/ledger.js";
+import { numbersLine, reportFacts } from "../src/report.js";
 import { HOST, isPagePath, type LockServer, type ServerApi, startServer, staticFile } from "../src/server.js";
 import { DIFF, type Fixture, fixtureConfig, fixtureLedger, type Json, PR_URL, SHIFT } from "./ledger-fixture.js";
 
@@ -132,6 +134,18 @@ describe("the read-only API", () => {
     expect(detail.restartTimes).toEqual(["2026-12-28T03:12:00.000Z"]);
     expect(detail.bombs).toEqual({ merged: 1, needs_human: 1, parked: 1, dismissed: 2 });
     expect(detail.probes).toBe(11);
+  });
+
+  it("says the same number of confirmed bombs in the API, the heartbeat, the page and the report", async () => {
+    const { get, f } = await serve();
+    const detail = (await get(`/api/shifts/${SHIFT}`)).body;
+    const bombs = (await get(`/api/shifts/${SHIFT}/bombs`)).body;
+    // merged, needs_human and parked were all confirmed first; the two dismissed ones are not.
+    expect(detail.bombsConfirmed).toBe(3);
+    expect(shiftBombNumbers(f.ledger, SHIFT)).toEqual({ confirmed: 3, dismissed: 2 });
+    const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
+    expect(web.tonightNumbers(detail, bombs).confirmed).toBe(3);
+    expect(numbersLine(reportFacts(f.ledger, SHIFT, "model"))).toContain(" · 3 bombs · ");
   });
 
   it("gives one day per day of the window, per target or the worst across targets", async () => {

@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { TraceSink } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { DetectiveDeps } from "./agents.js";
+import { shiftBombNumbers } from "./api.js";
 import { AbortedStep, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
 import { DEFAULT_WINDOW_DAYS, riskyDays, sweepOrder, windowDays } from "./calendar.js";
 import { type ChainServices, runChainStep } from "./chain.js";
@@ -365,7 +366,7 @@ export async function runShift(
     };
     const heartbeat = (busy: number) => {
       const s = ledger.shiftStats(shiftId);
-      const b = ledger.bombCounts(shiftId);
+      const b = shiftBombNumbers(ledger, shiftId);
       const at = new Date(deps.now()).toISOString();
       health.lastHeartbeat = at;
       say(
@@ -901,7 +902,7 @@ export async function runShift(
     const quiet = ledger.longestQuietStretch(shiftId);
     ledger.updateShift(shiftId, { status: "finished", ended_at: new Date(deps.now()).toISOString() });
     const quietText = quiet ? `, longest quiet stretch ${(quiet.ms / 3_600_000).toFixed(2)} h` : "";
-    const b = ledger.bombCounts(shiftId);
+    const b = shiftBombNumbers(ledger, shiftId);
     say(
       "system",
       `finished (${reason === "done" ? "every day done" : "end of shift"}): ${count(s.decided)} of ${count(s.days)} days decided, ` +

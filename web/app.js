@@ -178,7 +178,8 @@ export function tonightNumbers(shift, bombs, days = []) {
   const real = bombs.filter((b) => b.status !== "dismissed" && b.status !== "suspected");
   return {
     decided: shift.sweep.decided,
-    confirmed: real.length,
+    // The API's number (every bomb confirmed this shift, whatever its state now), so page, heartbeat and report agree.
+    confirmed: shift.bombsConfirmed ?? real.length,
     fixed: bombs.filter((b) => b.status === "merged").length,
     falseAlarm: days.filter((d) => d.state === "false_alarm").length,
     needsYou: bombs.filter((b) => b.status === "needs_human" || b.status === "parked").length,

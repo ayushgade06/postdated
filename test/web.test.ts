@@ -148,6 +148,7 @@ describe("lines and numbers", () => {
       falseAlarm: 0,
       needsYou: 2,
     });
+    expect(web.tonightNumbers({ ...shift, bombsConfirmed: 7 }, bombs).confirmed).toBe(7);
     const days = [{ state: "false_alarm" }, { state: "failed" }, { state: "false_alarm" }];
     expect(web.tonightNumbers(shift, bombs, days).falseAlarm).toBe(2);
   });
