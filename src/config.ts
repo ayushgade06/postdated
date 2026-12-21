@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 
 export const DEFAULT_CONFIG_FILE = "postdated.config.json";
@@ -79,7 +80,11 @@ const targetSchema = z
       .regex(/^\d+:\d+$/, "must be uid:gid")
       .default("1000:1000"),
     allowedPaths: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_PATHS),
-    mirrorRepo: z.string().min(1).optional(),
+    /** `owner/name` on GitHub: required for fixing; a target without one is diagnosed but not fixed. */
+    mirrorRepo: z
+      .string()
+      .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/name")
+      .optional(),
     sonarKey: z.string().min(1).optional(),
   })
   .superRefine((t, ctx) => {
@@ -107,7 +112,21 @@ const limitsSchema = z.strictObject({
   workers: z.number().int().positive().max(32).default(2),
   /** Real minutes between the first and the second bisect of a bomb. */
   rebisectMinutes: z.number().nonnegative().max(1_440).default(10),
+  /** All-time spend on model calls (Detective) in USD; at or above it no model call is made. */
+  modelBudgetUsd: z.number().nonnegative().default(1.5),
 });
+
+export const DEFAULT_MODEL = "anthropic:claude-sonnet-5-5";
+
+/** Outside this repo, so Tirion never reads Postdated's own rules. */
+export function defaultWorkDir(): string {
+  return join(tmpdir(), "postdated-work");
+}
+
+/** The config's `workDir` (relative to the config file), else the default in the OS temp folder. */
+export function workDirOf(config: { workDir?: string | undefined }, baseDir: string): string {
+  return config.workDir ? resolve(baseDir, config.workDir) : defaultWorkDir();
+}
 
 export const DEFAULT_PORT = 2027;
 
@@ -118,6 +137,15 @@ export const configSchema = z
     /** One data folder, one port: the port is the lock that keeps a second crew out. */
     port: z.number().int().min(1).max(65_535).default(DEFAULT_PORT),
     limits: limitsSchema.prefault({}),
+    /** The Detective's model, as `vendor:model`. */
+    model: z
+      .string()
+      .regex(/^[a-z0-9-]+:[A-Za-z0-9._/-]+$/, "must be vendor:model")
+      .default(DEFAULT_MODEL),
+    /** Absolute path of tirion.exe; otherwise it is looked up on PATH. */
+    tirionPath: z.string().min(1).optional(),
+    /** Where mirrors are cloned and worktrees made; relative paths are relative to the config file. */
+    workDir: z.string().min(1).optional(),
   })
   .superRefine((c, ctx) => {
     const seen = new Set<string>();

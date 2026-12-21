@@ -49,7 +49,67 @@ CREATE INDEX IF NOT EXISTS bombs_status ON bombs (status);
 CREATE TABLE IF NOT EXISTS bomb_tests (
   bomb_id TEXT REFERENCES bombs (id), test_id TEXT, PRIMARY KEY (bomb_id, test_id)
 );
+CREATE TABLE IF NOT EXISTS attempts (
+  id TEXT PRIMARY KEY, bomb_id TEXT REFERENCES bombs (id), number INTEGER, session_id TEXT, exit_code INTEGER,
+  outcome TEXT, reason TEXT, final_text TEXT, diff_path TEXT, files_changed INTEGER, lines_changed INTEGER,
+  touches_product INTEGER, started_at TEXT, finished_at TEXT, UNIQUE (bomb_id, number)
+);
+CREATE TABLE IF NOT EXISTS model_calls (
+  id TEXT PRIMARY KEY, shift_id TEXT, bomb_id TEXT, role TEXT, model TEXT, input_tokens INTEGER,
+  output_tokens INTEGER, cost_usd REAL, outcome TEXT, at TEXT
+);
 `;
+
+export type AttemptOutcome = "running" | "diff" | "failed" | "error";
+
+export interface AttemptRow {
+  id: string;
+  bomb_id: string;
+  number: number;
+  session_id: string | null;
+  exit_code: number | null;
+  outcome: AttemptOutcome;
+  /** Why a try failed or errored (`no change`, `timed out`, `deny list not applied`, ...). */
+  reason: string | null;
+  /** Tirion's final words: kept, never trusted. */
+  final_text: string | null;
+  diff_path: string | null;
+  files_changed: number | null;
+  lines_changed: number | null;
+  touches_product: number | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export type AttemptChange = Partial<
+  Pick<
+    AttemptRow,
+    | "session_id"
+    | "exit_code"
+    | "outcome"
+    | "reason"
+    | "final_text"
+    | "diff_path"
+    | "files_changed"
+    | "lines_changed"
+    | "touches_product"
+    | "finished_at"
+  >
+>;
+
+export interface ModelCallRow {
+  id: string;
+  shift_id: string | null;
+  bomb_id: string | null;
+  role: string;
+  model: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  /** Null when the model's price is not in the table. */
+  cost_usd: number | null;
+  outcome: string;
+  at: string;
+}
 
 export type BombStatus =
   "suspected" | "confirmed" | "dismissed" | "diagnosed" | "fixing" | "gated" | "merged" | "parked" | "needs_human";
@@ -91,7 +151,21 @@ export interface BombInput {
   at: string;
 }
 
-export type BombChange = Partial<Pick<BombRow, "status" | "end_utc" | "bisect_1" | "bisect_2" | "dismiss_reason">>;
+/** The Detective's finding, as stored on the bomb. */
+export const DIAGNOSIS_COLUMNS = [
+  "class",
+  "root_cause",
+  "file",
+  "line",
+  "in_test",
+  "strategy",
+  "confidence",
+  "needs_human",
+] as const;
+
+export type BombChange = Partial<
+  Pick<BombRow, "status" | "end_utc" | "bisect_1" | "bisect_2" | "dismiss_reason" | (typeof DIAGNOSIS_COLUMNS)[number]>
+>;
 
 /** One instant the ledger knows for a set of tests: did any of them fail there? */
 export interface KnownVerdict {
@@ -294,6 +368,15 @@ export interface Ledger {
   }): KnownVerdict[];
   /** The newest placebo instant of a target. */
   lastPlacebo(targetId: string): string | undefined;
+  /** The newest recorded failure of each of the tests in a decided probe of the target at that instant. */
+  failuresAt(targetId: string, atUtc: string, testIds: readonly string[]): FailureRow[];
+  insertAttempt(row: AttemptRow): void;
+  updateAttempt(id: string, change: AttemptChange): void;
+  attemptsOf(bombId: string): AttemptRow[];
+  recordModelCall(row: ModelCallRow): void;
+  modelCallsOf(bombId: string): ModelCallRow[];
+  /** Every recorded model cost, all time, in USD (unknown costs count as 0). */
+  modelSpendUsd(): number;
   close(): void;
 }
 
@@ -375,6 +458,21 @@ export function openLedger(file: string): Ledger {
   const lastPlacebo = db.prepare(
     "SELECT MAX(at_utc) AS at FROM probes WHERE target_id = ? AND purpose = 'placebo' AND status IN ('pass', 'fail')",
   );
+  const failuresAt = db.prepare(`
+    SELECT f.test_id AS testId, f.message AS message, f.file AS file FROM failures f JOIN probes p ON p.id = f.probe_id
+    WHERE p.target_id = ? AND p.at_utc = ? AND p.status = 'fail' AND f.test_id IN (SELECT value FROM json_each(?))
+    ORDER BY f.test_id, p.finished_at DESC`);
+  const insertAttempt = db.prepare(`
+    INSERT INTO attempts (id, bomb_id, number, session_id, exit_code, outcome, reason, final_text, diff_path,
+      files_changed, lines_changed, touches_product, started_at, finished_at)
+    VALUES (:id, :bomb_id, :number, :session_id, :exit_code, :outcome, :reason, :final_text, :diff_path,
+      :files_changed, :lines_changed, :touches_product, :started_at, :finished_at)`);
+  const attemptsOf = db.prepare("SELECT * FROM attempts WHERE bomb_id = ? ORDER BY number");
+  const insertModelCall = db.prepare(`
+    INSERT INTO model_calls (id, shift_id, bomb_id, role, model, input_tokens, output_tokens, cost_usd, outcome, at)
+    VALUES (:id, :shift_id, :bomb_id, :role, :model, :input_tokens, :output_tokens, :cost_usd, :outcome, :at)`);
+  const modelCallsOf = db.prepare("SELECT * FROM model_calls WHERE bomb_id = ? ORDER BY at, id");
+  const modelSpend = db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM model_calls");
   const insertEvent = db.prepare(`
     INSERT INTO events (shift_id, at, level, kind, target_id, bomb_id, message, data_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -580,7 +678,7 @@ export function openLedger(file: string): Ledger {
       }
     },
     updateBomb: (id, change, at) => {
-      const allowed = ["status", "end_utc", "bisect_1", "bisect_2", "dismiss_reason"];
+      const allowed: string[] = ["status", "end_utc", "bisect_1", "bisect_2", "dismiss_reason", ...DIAGNOSIS_COLUMNS];
       for (const [column, value] of Object.entries(change)) {
         if (!allowed.includes(column)) throw new Error(`Cannot update bombs.${column}`);
         db.prepare(`UPDATE bombs SET ${column} = ?, updated_at = ? WHERE id = ?`).run(value ?? null, at, id);
@@ -620,6 +718,43 @@ export function openLedger(file: string): Ledger {
       return [...byInstant].map(([atUtc, fails]) => ({ atUtc, fails }));
     },
     lastPlacebo: (targetId) => (lastPlacebo.get(targetId) as { at: string | null }).at ?? undefined,
+    failuresAt: (targetId, atUtc, testIds) => {
+      const seen = new Set<string>();
+      const out: FailureRow[] = [];
+      for (const r of failuresAt.all(targetId, atUtc, JSON.stringify(testIds)) as unknown as FailureRow[]) {
+        if (seen.has(r.testId)) continue;
+        seen.add(r.testId);
+        out.push(r);
+      }
+      return out;
+    },
+    insertAttempt: (row) => {
+      insertAttempt.run({ ...row });
+    },
+    updateAttempt: (id, change) => {
+      const allowed = [
+        "session_id",
+        "exit_code",
+        "outcome",
+        "reason",
+        "final_text",
+        "diff_path",
+        "files_changed",
+        "lines_changed",
+        "touches_product",
+        "finished_at",
+      ];
+      for (const [column, value] of Object.entries(change)) {
+        if (!allowed.includes(column)) throw new Error(`Cannot update attempts.${column}`);
+        db.prepare(`UPDATE attempts SET ${column} = ? WHERE id = ?`).run((value as string | number | null) ?? null, id);
+      }
+    },
+    attemptsOf: (bombId) => attemptsOf.all(bombId) as unknown as AttemptRow[],
+    recordModelCall: (row) => {
+      insertModelCall.run({ ...row });
+    },
+    modelCallsOf: (bombId) => modelCallsOf.all(bombId) as unknown as ModelCallRow[],
+    modelSpendUsd: () => (modelSpend.get() as { usd: number }).usd,
     close: () => db.close(),
   };
 }

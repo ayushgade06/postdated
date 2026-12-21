@@ -48,7 +48,9 @@ describe("loadConfig", () => {
       minFreeGb: 3,
       workers: 2,
       rebisectMinutes: 10,
+      modelBudgetUsd: 1.5,
     });
+    expect(config.model).toBe("anthropic:claude-sonnet-5-5");
     expect(config.port).toBe(2027);
     expect(config.targets.map((t) => [t.mirrorRepo, t.sonarKey])).toEqual([
       ["ayushgade06/pd-gym-pass", "ayushgade06_pd-gym-pass"],

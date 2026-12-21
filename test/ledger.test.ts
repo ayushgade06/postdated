@@ -51,10 +51,12 @@ describe("openLedger", () => {
         .map((r) => r.name)
         .filter((n) => !n.startsWith("sqlite_"));
     expect(names("table")).toEqual([
+      "attempts",
       "bomb_tests",
       "bombs",
       "events",
       "failures",
+      "model_calls",
       "probes",
       "procs",
       "schedule",
