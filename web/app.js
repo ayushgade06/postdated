@@ -854,9 +854,93 @@ async function renderReport() {
   );
 }
 
+/** Diff lines with their kind: added, removed, or context (headers `+++`/`---` are context). */
+export function diffLines(text) {
+  return (text ?? "").split("\n").map((line) => {
+    if (line.startsWith("+++") || line.startsWith("---")) return { kind: "ctx", line };
+    if (line.startsWith("+")) return { kind: "add", line };
+    if (line.startsWith("-")) return { kind: "del", line };
+    return { kind: "ctx", line };
+  });
+}
+
+/** `09:29:59 UTC, 14 March 2027`. */
+export function instantLabel(iso) {
+  return `${iso.slice(11, 19)} UTC, ${longDate(iso.slice(0, 10))}`;
+}
+
+async function renderBomb(route) {
+  markNav("");
+  let b;
+  try {
+    b = await api(`api/bombs/${route.id}`);
+  } catch (error) {
+    return show(errorLine(error));
+  }
+  const cause =
+    b.cause ??
+    (b.dismissReason
+      ? `Dismissed: ${b.dismissReason}.`
+      : "No cause found yet: the Detective has not looked at this bomb.");
+  const diff = b.diff
+    ? h(
+        "pre",
+        { class: "diff", tabindex: "0", "aria-label": "The fix as a diff" },
+        diffLines(b.diff).map((l) => h("span", { class: l.kind }, `${l.line}\n`)),
+      )
+    : h("p", {}, "No diff: no fix try produced one.");
+  const links = [
+    b.pullRequest ? h("li", {}, h("a", { href: b.pullRequest }, "Pull request")) : null,
+    b.sonarIssue ? h("li", {}, h("a", { href: b.sonarIssue }, "SonarQube issue")) : null,
+  ].filter(Boolean);
+  show(
+    h("p", { class: "state-line" }, `Bomb ${b.id} · ${b.target} · ${b.status.replace("_", " ")}`),
+    h("h1", { class: "cause" }, cause),
+    h(
+      "div",
+      { class: "before-after", role: "group", "aria-label": "The second before and the break" },
+      h("div", {}, h("p", { class: "t passed" }, "PASSED"), h("p", {}, instantLabel(b.before.atUtc))),
+      h(
+        "div",
+        {},
+        h("p", { class: "t failed" }, `FAILED · ${testsWord(b.after.failedTests)}`),
+        h("p", {}, instantLabel(b.after.atUtc)),
+      ),
+    ),
+    h("h2", {}, "Failing tests"),
+    h(
+      "ul",
+      {},
+      b.failingTests.map((t) => h("li", {}, h("strong", {}, t.id), t.message ? ` — ${t.message}` : "")),
+    ),
+    h("h2", {}, "Bisects"),
+    h("p", {}, b.bisects.map((x) => `Search ${x.number}: ${x.breakUtc ?? "not run"}`).join(" · ")),
+    h("h2", {}, "The fix"),
+    diff,
+    h("h2", {}, b.gates.try ? `Gates of try ${b.gates.try}` : "Gates"),
+    h(
+      "ul",
+      { class: "gates" },
+      b.gates.stamps.map((g) =>
+        h("li", { class: g.result.split(" ")[0] }, `${g.id} ${g.result}`, h("small", {}, g.detail)),
+      ),
+    ),
+    h("h2", {}, "Tries"),
+    b.tries.length
+      ? plainTable(
+          ["Try", "Outcome", "Reason", "Lines", "Finished"],
+          b.tries.map((t) => [t.number, t.outcome, t.reason ?? "–", t.linesChanged ?? "–", t.finishedAt ?? "running"]),
+        )
+      : h("p", {}, "No try yet."),
+    h("h2", {}, "Links"),
+    links.length ? h("ul", {}, links) : h("p", {}, "No pull request or SonarQube issue yet."),
+  );
+}
+
 const PAGES = {
   map: renderMap,
   report: renderReport,
+  bomb: renderBomb,
   missing: async () => show(h("p", { class: "notice error" }, "There is no such page. Go back to the Year Map.")),
 };
 

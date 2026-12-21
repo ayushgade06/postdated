@@ -168,6 +168,15 @@ describe("the paper", () => {
   });
 });
 
+describe("the bomb page", () => {
+  it("colours diff lines by kind, headers left as context", () => {
+    const kinds = web.diffLines("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same").map((l: Json) => l.kind);
+    expect(kinds).toEqual(["ctx", "ctx", "ctx", "del", "add", "ctx"]);
+    expect(web.diffLines(null)).toEqual([{ kind: "ctx", line: "" }]);
+    expect(web.instantLabel("2027-03-14T09:29:59Z")).toBe("09:29:59 UTC, 14 March 2027");
+  });
+});
+
 describe("routes and recordings", () => {
   it("routes relative paths", () => {
     expect(web.routeOf("")).toEqual({ page: "map" });
