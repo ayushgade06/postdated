@@ -137,6 +137,37 @@ describe("lines and numbers", () => {
   });
 });
 
+describe("the paper", () => {
+  it("writes the numbers line like the Markdown report", () => {
+    const facts = {
+      probes: 11,
+      days: { decided: 9, total: 750 },
+      bombs: { merged: 1, dismissed: 2, parked: 1 },
+      tries: 1,
+      restarts: 1,
+      repeated: 0,
+    };
+    expect(web.numbersText(facts)).toBe(
+      "11 probes · 9 of 750 days decided · 2 bombs · 1 try · 1 restart · 0 repeated probes",
+    );
+  });
+
+  it("marks each month of the weather", () => {
+    expect(web.weatherCell({ month: "2027-03", inWindow: true, firstBreak: "2027-03-01" })).toEqual({
+      short: "Mar",
+      kind: "storm",
+      text: "storm 1",
+    });
+    expect(web.weatherCell({ month: "2027-04", inWindow: true, firstBreak: null }).kind).toBe("clear");
+    expect(web.weatherCell({ month: "2027-05", inWindow: false, firstBreak: null }).kind).toBe("off");
+  });
+
+  it("dates the delivery in the reader's time", () => {
+    const iso = new Date(2026, 11, 22, 7, 0).toISOString();
+    expect(web.deliveredText(iso)).toBe("Tuesday 22 December 2026, 07:00");
+  });
+});
+
 describe("routes and recordings", () => {
   it("routes relative paths", () => {
     expect(web.routeOf("")).toEqual({ page: "map" });

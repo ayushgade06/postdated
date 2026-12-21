@@ -189,6 +189,37 @@ export function mapMessage(shift, days) {
   return undefined;
 }
 
+function plural(n, one, many = `${one}s`) {
+  return `${count(n)} ${n === 1 ? one : many}`;
+}
+
+/** The numbers line of the paper, the same words as the Markdown report. */
+export function numbersText(facts) {
+  const bombs = Object.entries(facts.bombs ?? {})
+    .filter(([s]) => s !== "dismissed")
+    .reduce((sum, [, n]) => sum + n, 0);
+  return (
+    `${plural(facts.probes, "probe")} · ${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided · ` +
+    `${plural(bombs, "bomb")} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
+    `${count(facts.repeated)} repeated probes`
+  );
+}
+
+/** One weather cell: off (outside the window), clear, or a storm on its first break day. */
+export function weatherCell(m) {
+  const short = monthName(Number(m.month.slice(5))).slice(0, 3);
+  if (!m.inWindow) return { short, kind: "off", text: "not in window" };
+  if (!m.firstBreak) return { short, kind: "clear", text: "clear" };
+  return { short, kind: "storm", text: `storm ${Number(m.firstBreak.slice(8))}` };
+}
+
+/** `Monday 22 December 2026, 07:00` in the reader's time. */
+export function deliveredText(iso) {
+  const d = new Date(iso);
+  const day = (d.getDay() + 6) % 7;
+  return `${WEEKDAY_NAMES[day]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${clock(iso)}`;
+}
+
 // ---------------------------------------------------------------- routes and data
 
 /** The page of a path relative to the site's root: `report/`, `proof`, `bombs/b123/`, or the Year Map. */
@@ -713,8 +744,119 @@ function header() {
   document.getElementById("shift-line").textContent = headerLine(app.shift);
 }
 
+function section(title, ...body) {
+  return h("section", {}, h("h2", {}, title), ...body);
+}
+
+function plainTable(head, rows) {
+  return h(
+    "table",
+    { class: "plain" },
+    h(
+      "thead",
+      {},
+      h(
+        "tr",
+        {},
+        head.map((c) => h("th", { scope: "col" }, c)),
+      ),
+    ),
+    h(
+      "tbody",
+      {},
+      rows.map((r) =>
+        h(
+          "tr",
+          {},
+          r.map((c) => h("td", {}, c)),
+        ),
+      ),
+    ),
+  );
+}
+
+function bombLink(id, text = id) {
+  return h("a", { href: `bombs/${id}/` }, text);
+}
+
+async function renderReport() {
+  markNav("report");
+  if (!app.shift)
+    return show(
+      h(
+        "p",
+        { class: "state-line" },
+        "No shift has run yet, so there is no paper. Start one with: ",
+        h("code", {}, "postdated shift --hours 8"),
+      ),
+    );
+  let r;
+  try {
+    r = await api(`api/shifts/${app.shift.id}/report`);
+  } catch (error) {
+    return show(errorLine(error));
+  }
+  const f = r.facts;
+  const weather = h(
+    "div",
+    { class: "weather", role: "list", "aria-label": `Weather for ${f.weather.year}` },
+    f.weather.months.map((m) => {
+      const c = weatherCell(m);
+      return h("div", { role: "listitem", class: c.kind }, h("strong", {}, c.short), h("br"), c.text);
+    }),
+  );
+  const fixed = f.merged.length
+    ? plainTable(
+        ["Target", "Break instant", "Link"],
+        f.merged.map((m) => [
+          m.target,
+          m.breakUtc,
+          m.pullRequest ? h("a", { href: m.pullRequest }, "pull request") : bombLink(m.bombId),
+        ]),
+      )
+    : h("p", {}, "Nothing was merged tonight.");
+  const needs = f.needsYou.length
+    ? plainTable(
+        ["Bomb", "Target", "Break instant", "Next step"],
+        f.needsYou.map((n) => [bombLink(n.bombId), n.target, n.breakUtc, n.nextStep]),
+      )
+    : h("p", {}, "Nothing needs you.");
+  const corrections = f.corrections.length
+    ? h(
+        "ul",
+        { class: "corrections" },
+        f.corrections.map((c) => h("li", {}, c)),
+      )
+    : h("p", {}, "Nothing to correct.");
+  show(
+    h(
+      "article",
+      { class: "paper" },
+      h(
+        "header",
+        { class: "paper-head" },
+        h("p", { class: "paper-title" }, "The Postdate"),
+        h("p", { class: "paper-date" }, r.masthead),
+        h("p", { class: "paper-delivered" }, `Delivered ${deliveredText(r.deliveredAt)} · shift ${r.shiftId}`),
+      ),
+      h("h1", {}, r.headline),
+      h("p", { class: "lead" }, r.lead),
+      h(
+        "div",
+        { class: "columns" },
+        section("The weather", h("p", {}, r.weatherLine), weather),
+        section("Fixed overnight", fixed),
+        section("Needs you", needs),
+        section("Corrections", corrections),
+        section("The numbers", h("p", { class: "numbers" }, numbersText(f)), h("p", { class: "byline" }, r.writerNote)),
+      ),
+    ),
+  );
+}
+
 const PAGES = {
   map: renderMap,
+  report: renderReport,
   missing: async () => show(h("p", { class: "notice error" }, "There is no such page. Go back to the Year Map.")),
 };
 
