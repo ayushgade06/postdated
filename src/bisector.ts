@@ -60,7 +60,12 @@ export interface CrewContext {
   };
 }
 
-export type ChainPayload = Extract<CrewPayload, { step: "diagnose" | "fix" | "gate" }>;
+export const CHAIN_STEPS = ["diagnose", "fix", "gate", "publish", "sonar", "merge"] as const;
+export type ChainPayload = Extract<CrewPayload, { step: (typeof CHAIN_STEPS)[number] }>;
+
+function isChainStep(p: CrewPayload): p is ChainPayload {
+  return (CHAIN_STEPS as readonly string[]).includes(p.step);
+}
 
 export function diagnoseKey(shiftId: string, bombId: string): string {
   return `${shiftId}|diagnose|${bombId}`;
@@ -483,7 +488,7 @@ export async function runStep(ctx: CrewContext, { item, leaseId }: LeasedWork): 
     ctx.crew.discard(leaseId, `belongs to shift ${p.shiftId}`);
     return "discarded";
   }
-  if (p.step === "diagnose" || p.step === "fix" || p.step === "gate") {
+  if (isChainStep(p)) {
     if (!ctx.chain) {
       ctx.crew.discard(leaseId, "no Detective or fixer in this run");
       return "discarded";

@@ -13,6 +13,7 @@ import type { FixingDeps } from "./crew.js";
 import { type CrewDeps, DEFAULT_TIMINGS, homeLabel, runShift, type ShiftOptions, STOP_FILE } from "./crew.js";
 import { type DoctorExtra, formatChecks, realDeps, runDoctor } from "./doctor.js";
 import { findOnPath, openSupervisor, type Supervised } from "./fixer.js";
+import { gateTry, mergeTry, openTry, publishTry, rejectTry, sayMerge, sonarTry, syncReport } from "./gatekeeper.js";
 import type { BombRow } from "./ledger.js";
 import { type Ledger, openLedger } from "./ledger.js";
 import { attachEventLog, openNightLog, plural } from "./nightlog.js";
@@ -20,7 +21,8 @@ import { runNightly } from "./nightly.js";
 import { instantFromDay, type ProbeRequest, type ProbeResult, realSpawn, runProbe } from "./probe.js";
 import { openQueue } from "./queue.js";
 import { type PortState, probePort, startServer } from "./server.js";
-import { prepareAll, prepareTarget, type RunFn } from "./targets.js";
+import { nextPauseMs, sonarClient } from "./sonar.js";
+import { localPath, prepareAll, prepareTarget, type RunFn, treeShaFor } from "./targets.js";
 import { closeTracing, jobSpan, tracedFileSink } from "./tracing.js";
 
 const USAGE = `Usage: postdated <command> [options]
@@ -42,6 +44,9 @@ Commands:
                                ask the Detective about one confirmed bomb (if not yet
                                diagnosed), then run one Tirion fix try. Exit 0 when a
                                diff is on disk (or, with --diagnose-only, a finding)
+  ship --bomb <id>             take one bomb through the whole chain: a fix try (unless one
+                               waits), the time gate, push and pull request on its mirror,
+                               the SonarQube gate, then merge (tests only) or a person
   stop [--port <p>]            stop the running shift or nightly and wait until it is gone
   help                         show this text
 
@@ -82,6 +87,7 @@ export function realFixing(config: Config, env: Record<string, string | undefine
       return openSupervisor({ storeFile, trace, tirion: { command: tirion } });
     },
     env,
+    gating: { sonar: env.SONAR_TOKEN ? sonarClient({ token: env.SONAR_TOKEN }) : undefined },
   };
 }
 
@@ -400,49 +406,226 @@ async function commandFix(args: string[], io: Io, cwd: string, deps: CommandDeps
         io.err("No Detective or Tirion in this build\n");
         return 1;
       }
-      const dataDir = dataDirOf(config, baseDir);
-      const shiftId = bomb.shift_id;
-      const trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
-      const log = openNightLog(dataDir, shiftId, deps.now, (line) => io.out(`${line}\n`));
-      let tirion: Promise<Supervised> | undefined;
-      const services: ChainServices = {
-        config,
-        baseDir,
-        ledger,
-        dataDir,
-        workDir: workDirOf(config, baseDir),
-        shiftId,
-        detective: { ...fixing.detective, trace },
-        tirion: () => {
-          tirion ??= fixing.openTirion(join(dataDir, "tirion-sessions.json"), trace);
-          return tirion;
-        },
-        run: deps.run,
-        env: fixing.env,
-        now: deps.now,
-        randomId: deps.randomId,
-        say: (who, what, kind, data) => {
-          ledger.addEvent({
-            shiftId,
-            level: "info",
-            kind,
-            targetId: bomb.target_id,
-            bombId: bomb.id,
-            message: what,
-            data,
-          });
-          log.line(who, what);
-        },
-        ...(fixing.url ? { url: fixing.url } : {}),
-      };
+      const b = bombServices({ config, baseDir, ledger, bomb, fixing, deps, io });
       try {
-        return await fixOne(services, bomb, parsed.flags.has("diagnose-only"), trace, io);
+        return await fixOne(b.services, bomb, parsed.flags.has("diagnose-only"), b.trace, io);
       } finally {
-        if (tirion) await tirion.then((s) => s.dispose()).catch(() => undefined);
+        await b.dispose();
       }
     },
     "fix",
   );
+}
+
+/** The chain's services for one bomb, as the crew builds them, with the gate on when the fixing deps have it. */
+function bombServices(o: {
+  config: Config;
+  baseDir: string;
+  ledger: Ledger;
+  bomb: BombRow;
+  fixing: FixingDeps;
+  deps: CommandDeps;
+  io: Io;
+}): { services: ChainServices; trace: TraceSink; dispose: () => Promise<void> } {
+  const { config, baseDir, ledger, bomb, fixing, deps } = o;
+  const dataDir = dataDirOf(config, baseDir);
+  const shiftId = bomb.shift_id;
+  const trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
+  const log = openNightLog(dataDir, shiftId, deps.now, (line) => o.io.out(`${line}\n`));
+  const home = homeLabel(dataDir);
+  let tirion: Promise<Supervised> | undefined;
+  const services: ChainServices = {
+    config,
+    baseDir,
+    ledger,
+    dataDir,
+    workDir: workDirOf(config, baseDir),
+    shiftId,
+    detective: { ...fixing.detective, trace },
+    tirion: () => {
+      tirion ??= fixing.openTirion(join(dataDir, "tirion-sessions.json"), trace);
+      return tirion;
+    },
+    run: deps.run,
+    env: fixing.env,
+    now: deps.now,
+    randomId: deps.randomId,
+    say: (who, what, kind, data) => {
+      ledger.addEvent({
+        shiftId,
+        level: kind === "merge.stopped" ? "error" : "info",
+        kind,
+        targetId: bomb.target_id,
+        bombId: bomb.id,
+        message: what,
+        data,
+      });
+      log.line(who, what);
+    },
+    ...(fixing.url ? { url: fixing.url } : {}),
+    ...(fixing.gating
+      ? {
+          gating: {
+            probe: (req: ProbeRequest) => deps.probe({ ...req, home }),
+            sonar: fixing.gating.sonar,
+            home,
+            base: (target: Target) => {
+              const row = ledger.getTarget(target.id);
+              if (!row || (target.runner === "docker" && !row.image_id)) return undefined;
+              return {
+                treeSha: treeShaFor(target, baseDir),
+                image: row.image_id ?? undefined,
+                workdir: localPath(target, baseDir),
+                excluded: new Set(JSON.parse(row.excluded_tests_json) as string[]),
+              };
+            },
+          },
+        }
+      : {}),
+  };
+  return {
+    services,
+    trace,
+    dispose: async () => {
+      if (tirion) await tirion.then((s) => s.dispose()).catch(() => undefined);
+    },
+  };
+}
+
+const SHIP_STATUSES = new Set(["confirmed", "diagnosed", "fixing", "gated"]);
+
+/**
+ * `postdated ship --bomb <id>`: one bomb through the whole chain, waiting where the crew would come back later:
+ * fix (unless a try is waiting), time gate, push, pull request, SonarQube gate, then merge or a person.
+ */
+async function commandShip(args: string[], io: Io, cwd: string, deps: CommandDeps): Promise<number> {
+  const parsed = parseArgs(args, { values: ["bomb", "config"] });
+  const bombId = parsed.values.bomb;
+  if (!bombId) throw new UsageError("ship needs --bomb <id>");
+  return withLedger(
+    parsed.values,
+    cwd,
+    deps,
+    async (config, baseDir, ledger) => {
+      const bomb = ledger.getBomb(bombId);
+      if (!bomb) throw new UsageError(`No bomb ${bombId} in the ledger`);
+      if (!SHIP_STATUSES.has(bomb.status)) {
+        io.err(`${bombId} is ${bomb.status}: nothing to ship\n`);
+        return 1;
+      }
+      const fixing = deps.fixing?.(config);
+      if (!fixing?.gating) {
+        io.err("No gate in this build\n");
+        return 1;
+      }
+      const b = bombServices({ config, baseDir, ledger, bomb, fixing, deps, io });
+      try {
+        return await shipOne(b.services, bomb.id, b.trace, io, deps);
+      } finally {
+        await b.dispose();
+      }
+    },
+    "ship",
+  );
+}
+
+async function shipOne(s: ChainServices, bombId: string, trace: TraceSink, io: Io, deps: CommandDeps): Promise<number> {
+  const get = () => s.ledger.getBomb(bombId) as BombRow;
+  const target = s.config.targets.find((t) => t.id === get().target_id);
+  if (!target?.mirrorRepo) {
+    io.err(`${get().target_id} has no mirrorRepo\n`);
+    return 1;
+  }
+  if (!findingOf(get())) {
+    const d = await diagnoseBomb(s, get());
+    if (d.kind !== "diagnosed") {
+      io.err(`${bombId} not diagnosed: ${d.reason}\n`);
+      return 1;
+    }
+  }
+  await syncReport(s, target);
+  const tries = s.config.limits.triesPerBomb;
+  for (;;) {
+    let attempt = openTry(s, bombId);
+    if (!attempt) {
+      const used = s.ledger.attemptsOf(bombId).reduce((n, a) => Math.max(n, a.number), 0);
+      if (used >= tries) {
+        s.ledger.updateBomb(
+          bombId,
+          { status: "parked", dismiss_reason: `no fix after ${tries} tries` },
+          new Date(s.now()).toISOString(),
+        );
+        io.err(`${bombId} parked after ${tries} tries\n`);
+        return 1;
+      }
+      const outcome = await jobSpan(
+        trace,
+        { kind: "fix", targetId: target.id, subject: bombId },
+        () => fixBomb(s, get(), used + 1),
+        (o) => o.kind,
+        s.now,
+      );
+      if (outcome.kind === "failed") {
+        s.say("fixer", `${bombId} try ${used + 1} failed: ${outcome.reason}`, "fix.fail", { bombId });
+        continue;
+      }
+      if (outcome.kind !== "diff") {
+        io.err(`${bombId}: ${outcome.reason}\n`);
+        return 1;
+      }
+      attempt = outcome.attempt;
+      s.say(
+        "fixer",
+        `${bombId} try ${attempt.number}: ${plural(attempt.lines_changed ?? 0, "line")} changed in ${plural(attempt.files_changed ?? 0, "file")}`,
+        "fix.diff",
+        { bombId },
+      );
+    }
+    const passedBefore = ["G1", "G2", "G3", "G4", "G5"].every(
+      (id) => s.ledger.gatesOf(attempt.id).find((g) => g.check_id === id)?.result === "pass",
+    );
+    if (!passedBefore) {
+      const gate = await gateTry(s, get(), attempt);
+      if (gate.kind === "broken") {
+        io.err(`${bombId}: the gate could not run: ${gate.reason}\n`);
+        return 1;
+      }
+      if (gate.kind === "rejected") {
+        if ((await rejectTry(s, get(), attempt, gate.reasons)) === "parked") return 1;
+        continue;
+      }
+      s.say("gatekeeper", `${bombId} try ${attempt.number} passed the time gate`, "gate.pass", { bombId });
+    } else if (get().status !== "gated") {
+      s.ledger.updateBomb(bombId, { status: "gated" }, new Date(s.now()).toISOString());
+    }
+    const { pull } = await publishTry(s, get(), attempt);
+    s.say("gatekeeper", `${bombId} try ${attempt.number} published: ${pull.url}`, "pr.publish", {
+      bombId,
+      url: pull.url,
+    });
+    const since = s.now();
+    let g7: Awaited<ReturnType<typeof sonarTry>>;
+    for (;;) {
+      g7 = await sonarTry(s, get(), attempt, since);
+      if (g7.kind !== "pending") break;
+      io.out(`waiting for SonarQube: ${g7.reason}\n`);
+      await deps.sleep(nextPauseMs(s.now() - since));
+    }
+    if (g7.kind === "not_reached") {
+      s.say("gatekeeper", `${bombId}: SonarQube gate not reached in 30 minutes; moving on`, "gate.not_reached", {
+        bombId,
+      });
+      return 1;
+    }
+    if (g7.kind === "fail") {
+      if ((await rejectTry(s, get(), attempt, g7.reasons)) === "parked") return 1;
+      continue;
+    }
+    const merged = await mergeTry(s, get(), attempt);
+    sayMerge(s, bombId, merged);
+    io.out(`${merged.kind}: ${merged.url}\n`);
+    return merged.kind === "stopped" ? 1 : 0;
+  }
 }
 
 async function fixOne(s: ChainServices, start: BombRow, diagnoseOnly: boolean, trace: TraceSink, io: Io) {
@@ -607,6 +790,7 @@ export async function main(
     if (command === "nightly") return await commandNightly(rest, io, cwd, commands);
     if (command === "stop") return await commandStop(rest, io, cwd, commands);
     if (command === "fix") return await commandFix(rest, io, cwd, commands);
+    if (command === "ship") return await commandShip(rest, io, cwd, commands);
   } catch (error) {
     io.err(`${(error as Error).message}\n`);
     if (error instanceof UsageError) io.err(USAGE);
