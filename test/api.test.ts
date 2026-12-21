@@ -1,0 +1,421 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  checkDate,
+  checkEventId,
+  classifyFailingDay,
+  dayEventTarget,
+  daysQueryPlan,
+  eventsAfter,
+  HttpError,
+  pageEvent,
+  shiftWindow,
+  worstState,
+} from "../src/api.js";
+import { FLAKY_REASON } from "../src/ledger.js";
+import { HOST, isPagePath, type LockServer, type ServerApi, startServer, staticFile } from "../src/server.js";
+import { DIFF, type Fixture, fixtureConfig, fixtureLedger, type Json, PR_URL, SHIFT } from "./ledger-fixture.js";
+
+async function freePort(): Promise<number> {
+  const s = createServer();
+  await new Promise<void>((done) => s.listen(0, HOST, done));
+  const port = (s.address() as { port: number }).port;
+  await new Promise<void>((done) => s.close(() => done()));
+  return port;
+}
+
+const config = fixtureConfig();
+const open: { f: Fixture; server: LockServer }[] = [];
+afterEach(async () => {
+  for (const { f, server } of open.splice(0)) {
+    await server.close();
+    try {
+      f.ledger.close();
+    } catch {
+      // closed by the test
+    }
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+async function serve(options: { status?: "running" | "finished"; log?: (line: string) => void } = {}) {
+  const f = fixtureLedger(options.status ? { status: options.status } : {});
+  const webDir = join(f.dir, "web");
+  mkdirSync(join(webDir, "fonts"), { recursive: true });
+  writeFileSync(join(webDir, "index.html"), "<!doctype html><title>POSTDATED</title>");
+  writeFileSync(join(webDir, "app.js"), "export {};");
+  writeFileSync(join(webDir, "fonts", "x.woff2"), "w");
+  writeFileSync(join(webDir, "notes.exe"), "no");
+  const api: ServerApi = {
+    ledger: f.ledger,
+    config,
+    dataDir: f.dataDir,
+    webDir,
+    pollMs: 20,
+    ...(options.log ? { log: options.log } : {}),
+  };
+  const port = await freePort();
+  const server = await startServer(
+    port,
+    () => ({ ok: true, shift: SHIFT, lastHeartbeat: "2026-12-28T05:00:00.000Z" }),
+    api,
+  );
+  open.push({ f, server });
+  const base = `http://${HOST}:${port}`;
+  const get = async (path: string, init?: RequestInit) => {
+    const res = await fetch(`${base}${path}`, init);
+    const type = res.headers.get("content-type") ?? "";
+    const body: Json = type.includes("json") ? await res.json() : await res.text();
+    return { status: res.status, type, body };
+  };
+  return { f, base, get, port };
+}
+
+/** Reads server-sent events until `count` events arrived, then hangs up. */
+async function readEvents(url: string, count: number, headers: Record<string, string> = {}) {
+  const abort = new AbortController();
+  const res = await fetch(url, { headers, signal: abort.signal });
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const events: { id: number; event: string; data: { message: string; kind: string } }[] = [];
+  while (events.length < count) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    let cut = text.indexOf("\n\n");
+    while (cut >= 0) {
+      const block = text.slice(0, cut);
+      text = text.slice(cut + 2);
+      const fields: Record<string, string> = Object.fromEntries(
+        block.split("\n").map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 2)]),
+      );
+      if (fields.id)
+        events.push({ id: Number(fields.id), event: fields.event ?? "", data: JSON.parse(fields.data ?? "{}") });
+      cut = text.indexOf("\n\n");
+    }
+  }
+  abort.abort();
+  return events.slice(0, count);
+}
+
+describe("the read-only API", () => {
+  it("answers /healthz, /api/shifts and /api/shifts/:id with targets, limits, restarts and the window", async () => {
+    const { get } = await serve();
+    expect((await get("/healthz")).body).toEqual({ ok: true, shift: SHIFT, lastHeartbeat: "2026-12-28T05:00:00.000Z" });
+    const list = await get("/api/shifts");
+    expect(list.status).toBe(200);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).toMatchObject({ id: SHIFT, status: "finished", restarts: 1, repeated: 0 });
+    const detail = (await get(`/api/shifts/${SHIFT}`)).body;
+    expect(detail.window).toEqual({
+      firstDay: "2026-12-28",
+      lastDay: "2028-01-06",
+      days: 375,
+      targets: ["gym", "beacon"],
+      workers: 2,
+    });
+    expect(detail.targets.map((t: { id: string }) => t.id)).toEqual(["gym", "beacon"]);
+    expect(detail.limits).toMatchObject({
+      hours: { limit: config.limits.hours, planned: 10, used: 8 },
+      workers: { limit: config.limits.workers, used: 2 },
+      modelBudgetUsd: { limit: config.limits.modelBudgetUsd, used: 0.004 },
+    });
+    expect(detail.restartTimes).toEqual(["2026-12-28T03:12:00.000Z"]);
+    expect(detail.bombs).toEqual({ merged: 1, needs_human: 1, parked: 1, dismissed: 2 });
+    expect(detail.probes).toBe(11);
+  });
+
+  it("gives one day per day of the window, per target or the worst across targets", async () => {
+    const { get } = await serve();
+    const gym = (await get(`/api/shifts/${SHIFT}/days?target=gym`)).body as { date: string; state: string }[];
+    expect(gym).toHaveLength(375);
+    const by = (rows: typeof gym, d: string) => rows.find((r) => r.date === d);
+    expect(by(gym, "2026-12-28")).toEqual({
+      date: "2026-12-28",
+      state: "passed",
+      probes: 1,
+      failedTests: 0,
+      bombIds: [],
+    });
+    expect(by(gym, "2027-03-14")).toMatchObject({ state: "fixed", probes: 3, failedTests: 1 });
+    expect(by(gym, "2027-03-01")).toMatchObject({ state: "failed", failedTests: 1 });
+    expect(by(gym, "2027-02-10")).toMatchObject({ state: "void", flaky: true });
+    expect(by(gym, "2027-05-05")).toMatchObject({ state: "void" });
+    expect(by(gym, "2027-01-02")?.state).toBe("not_tested");
+    const all = (await get(`/api/shifts/${SHIFT}/days`)).body as typeof gym;
+    // gym passed, beacon passed; then gym not tested and beacon "running" in a finished shift: not tested.
+    expect(by(all, "2027-01-01")?.state).toBe("passed");
+    expect(by(all, "2027-01-02")?.state).toBe("not_tested");
+    expect(by(all, "2027-04-01")?.state).toBe("not_tested");
+    const range = (await get(`/api/shifts/${SHIFT}/days?target=gym&from=2027-03-01&to=2027-03-02`)).body;
+    expect(range.map((r: { date: string }) => r.date)).toEqual(["2027-03-01", "2027-03-02"]);
+  });
+
+  it("shows a day being probed as running while the shift runs", async () => {
+    const { get } = await serve({ status: "running" });
+    const beacon = (await get(`/api/shifts/${SHIFT}/days?target=beacon`)).body as { date: string; state: string }[];
+    expect(beacon.find((r) => r.date === "2027-01-02")?.state).toBe("running");
+  });
+
+  it("lists the bombs and shows one with bisects, tests, tries, gates, diff and links", async () => {
+    const { get, f } = await serve();
+    const bombs = (await get(`/api/shifts/${SHIFT}/bombs`)).body;
+    expect(bombs).toHaveLength(5);
+    const bomb = (await get(`/api/bombs/${f.ids.merged}`)).body;
+    expect(bomb).toMatchObject({
+      id: f.ids.merged,
+      target: "gym",
+      status: "merged",
+      cause: "The test pass ends at a fixed instant.",
+      pullRequest: PR_URL,
+      sonarIssue: "https://sonarcloud.io/project/issues?id=o_pd-gym&open=AaKW8q9",
+      before: { atUtc: "2027-03-14T09:29:59Z", state: "passed" },
+      after: { atUtc: "2027-03-14T09:30:00Z", state: "failed", failedTests: 1 },
+      bisects: [
+        { number: 1, breakUtc: "2027-03-14T09:30:00Z" },
+        { number: 2, breakUtc: "2027-03-14T09:30:00Z" },
+      ],
+      diff: DIFF,
+    });
+    expect(bomb.failingTests).toEqual([
+      { id: "a current pass is valid", message: "a current pass is valid failed: false !== true" },
+    ]);
+    expect(bomb.tries).toHaveLength(2);
+    expect(bomb.tries[0].gates.find((g: { id: string }) => g.id === "G3")).toEqual({
+      id: "G3",
+      result: "FAILED",
+      detail: "still fails at 2027-03-14T12:00:00Z",
+    });
+    expect(bomb.tries[0].gates.find((g: { id: string }) => g.id === "G4")).toEqual({
+      id: "G4",
+      result: "NOT RUN",
+      detail: "not reached",
+    });
+    expect(bomb.gates.try).toBe(2);
+    expect(bomb.gates.stamps.map((g: { result: string }) => g.result)).toEqual([
+      "PASSED",
+      "PASSED",
+      "PASSED",
+      "PASSED",
+      "PASSED",
+      "NOT RUN",
+      "PASSED",
+    ]);
+    expect(JSON.stringify(bomb)).not.toContain("sess_");
+    const renew = (await get(`/api/bombs/${f.ids.renew}`)).body;
+    expect(renew).toMatchObject({ diff: null, gates: { try: null } });
+  });
+
+  it("says backtest and forecast have not run", async () => {
+    const { get } = await serve();
+    expect((await get("/api/backtest")).body).toEqual({ status: "not_run", items: [] });
+    expect((await get("/api/forecast")).body).toEqual({ status: "not_run", items: [] });
+  });
+
+  it("answers 400 naming the parameter, 404 for unknown ids and routes, 405 for any writing method", async () => {
+    const { get, base } = await serve();
+    expect(await get("/api/shifts/Bad_Id")).toMatchObject({ status: 400, body: { error: { code: "bad_parameter" } } });
+    expect((await get("/api/shifts/Bad_Id")).body.error.message).toContain("shift id");
+    expect((await get(`/api/shifts/${SHIFT}/days?target=NO!`)).body.error.message).toContain("target");
+    expect((await get(`/api/shifts/${SHIFT}/days?from=2027-02-30`)).body.error).toEqual({
+      code: "bad_parameter",
+      message: 'from must be a real calendar date YYYY-MM-DD, got "2027-02-30"',
+    });
+    expect((await get(`/api/shifts/${SHIFT}/days?to=tomorrow`)).body.error.message).toContain("to must be");
+    expect((await get(`/api/bombs/${"x".repeat(41)}`)).status).toBe(400);
+    expect((await get("/api/shifts/%E0%A4%A")).status).toBe(400);
+    expect(await get("/api/shifts/nope")).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found", message: "No shift nope" } },
+    });
+    expect((await get("/api/bombs/b000000")).status).toBe(404);
+    expect((await get(`/api/shifts/${SHIFT}/days?target=other`)).status).toBe(404);
+    expect((await get("/api/nothing")).status).toBe(404);
+    expect((await get(`/api/shifts/${SHIFT}/bombs/extra/more`)).status).toBe(404);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const res = await get(`/api/shifts/${SHIFT}`, { method });
+      expect(res.status).toBe(405);
+      expect(res.body.error.code).toBe("method_not_allowed");
+    }
+    expect((await get("/healthz", { method: "POST" })).status).toBe(405);
+    expect((await fetch(`${base}/api/shifts`, { method: "HEAD" })).status).toBe(200);
+  });
+
+  it("answers 500 with an error id and logs the id with the details, never the internals", async () => {
+    const lines: string[] = [];
+    const { get, f } = await serve({ log: (l) => lines.push(l) });
+    f.ledger.close();
+    const res = await get("/api/shifts");
+    expect(res.status).toBe(500);
+    const id = /error ([0-9a-f]{8})/.exec(res.body.error.message)?.[1];
+    expect(res.body.error.code).toBe("internal");
+    expect(id).toBeDefined();
+    expect(lines[0]).toContain(`server error ${id} on /api/shifts`);
+    expect(res.body.error.message).not.toContain("database");
+  });
+
+  it("streams events and resumes after Last-Event-ID without missing one", async () => {
+    const { base, f } = await serve({ status: "running" });
+    const url = `${base}/api/shifts/${SHIFT}/events`;
+    const first = await readEvents(url, 3, { "last-event-id": "0" });
+    expect(first.map((e) => e.data.kind)).toEqual(["shift.start", "day", "day"]);
+    expect(first[1]?.event).toBe("state");
+    expect(first[0]?.event).toBe("log");
+    const lastId = first[2]?.id as number;
+    const all = eventsAfter(f.ledger, SHIFT, 0);
+    const resumed = await readEvents(url, all.length - 3, { "last-event-id": String(lastId) });
+    expect(resumed.map((e) => e.id)).toEqual(all.slice(3).map((e) => e.id));
+    // A new line written while connected arrives too.
+    const pending = readEvents(url, 1, { "last-event-id": String(all.at(-1)?.id) });
+    f.ledger.addEvent({
+      shiftId: SHIFT,
+      level: "info",
+      kind: "heartbeat",
+      message: "heartbeat: 10 of 750 days decided",
+    });
+    expect((await pending)[0]?.data.message).toBe("heartbeat: 10 of 750 days decided");
+    // No Last-Event-ID: the newest 20 only; the query form works too.
+    expect((await readEvents(url, 1))[0]?.id).toBe(all[0]?.id);
+    expect((await readEvents(`${url}?lastEventId=${lastId}`, 1))[0]?.id).toBe(all[3]?.id);
+  });
+
+  it("refuses a bad Last-Event-ID and an unknown shift's stream", async () => {
+    const { get } = await serve();
+    expect(
+      (await get(`/api/shifts/${SHIFT}/events`, { headers: { "last-event-id": "x1" } })).body.error.message,
+    ).toContain("Last-Event-ID");
+    expect((await get("/api/shifts/nope/events")).status).toBe(404);
+    expect((await get("/api/shifts/NOPE/events")).status).toBe(400);
+  });
+
+  it("serves the page for /, /report, /proof and /bombs/<id>, and files from web/ only", async () => {
+    const { get } = await serve();
+    for (const path of ["/", "/report", "/report/", "/proof", "/bombs/b123abc"]) {
+      const res = await get(path);
+      expect(res.status).toBe(200);
+      expect(res.type).toContain("text/html");
+      expect(res.body).toContain("POSTDATED");
+    }
+    expect((await get("/app.js")).type).toContain("text/javascript");
+    expect((await get("/fonts/x.woff2")).type).toBe("font/woff2");
+    expect((await get("/notes.exe")).status).toBe(404);
+    expect((await get("/missing.css")).status).toBe(404);
+    expect((await get("/bombs/BAD")).status).toBe(404);
+    expect((await get("/%2e%2e/secret.txt")).status).toBe(404);
+  });
+
+  it("answers only /healthz without an API (the lock alone)", async () => {
+    const port = await freePort();
+    const server = await startServer(port, () => ({ ok: true, shift: null, lastHeartbeat: null }));
+    try {
+      expect((await fetch(`http://${HOST}:${port}/api/shifts`)).status).toBe(404);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe("api helpers", () => {
+  it("uses an index for the days queries", () => {
+    const f = fixtureLedger();
+    try {
+      const plan = daysQueryPlan(f.ledger);
+      expect(plan.some((d) => d.includes("USING INDEX events_shift_id"))).toBe(true);
+      expect(plan.some((d) => d.includes("USING INDEX probes_shift_status"))).toBe(true);
+      expect(plan.some((d) => /^SCAN (events|probes)$/.test(d))).toBe(false);
+    } finally {
+      f.ledger.close();
+      rmSync(f.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("checks dates and event ids", () => {
+    expect(checkDate("2028-02-29", "from")).toBe("2028-02-29");
+    expect(() => checkDate("2027-02-29", "from")).toThrow(HttpError);
+    expect(checkEventId("42", "Last-Event-ID")).toBe(42);
+    expect(() => checkEventId("-1", "Last-Event-ID")).toThrow("Last-Event-ID must be a whole number");
+  });
+
+  it("ranks the worst state and classifies failing days", () => {
+    expect(worstState(["passed", "not_tested"])).toBe("not_tested");
+    expect(worstState(["passed", "fixed", "void"])).toBe("fixed");
+    expect(worstState(["running", "failed"])).toBe("failed");
+    expect(worstState([])).toBe("not_tested");
+    const bomb = (status: string, tests: string[], extra: Record<string, unknown> = {}) =>
+      ({
+        id: `b-${status}`,
+        shift_id: "s",
+        status,
+        tests: new Set(tests),
+        break_utc: "2027-01-01T00:00:00Z",
+        end_utc: null,
+        dismiss_reason: null,
+        ...extra,
+      }) as never;
+    expect(classifyFailingDay("2027-01-02", ["a"], [bomb("merged", ["a"])], "s")).toEqual({
+      state: "fixed",
+      bombIds: ["b-merged"],
+      flaky: false,
+    });
+    expect(classifyFailingDay("2027-01-02", ["a", "b"], [bomb("merged", ["a"])], "s").state).toBe("failed");
+    expect(
+      classifyFailingDay("2027-01-02", ["a"], [bomb("merged", ["a"], { end_utc: "2027-01-02T00:00:00Z" })], "s").state,
+    ).toBe("failed");
+    expect(classifyFailingDay("2026-12-31", ["a"], [bomb("merged", ["a"])], "s").bombIds).toEqual([]);
+    const flaky = bomb("dismissed", ["f"], { dismiss_reason: FLAKY_REASON });
+    expect(classifyFailingDay("2027-01-02", ["f"], [flaky], "s")).toEqual({ state: "void", bombIds: [], flaky: true });
+    expect(classifyFailingDay("2027-01-02", ["f"], [flaky], "other").state).toBe("failed");
+  });
+
+  it("finds the target of old day events from the probe key or the line", () => {
+    expect(dayEventTarget({ targetId: "gym" })).toBe("gym");
+    expect(dayEventTarget({ targetId: null, dataTarget: "beacon" })).toBe("beacon");
+    expect(dayEventTarget({ targetId: null, probeKey: "gym-pass|tree|x" })).toBe("gym-pass");
+    expect(dayEventTarget({ targetId: null, probeKey: null, message: "gym-pass stays void on 2027-01-01" })).toBe(
+      "gym-pass",
+    );
+    expect(dayEventTarget({ targetId: null, message: "" })).toBeUndefined();
+    const e = pageEvent({
+      id: 1,
+      at: "t",
+      kind: "day",
+      level: "info",
+      target_id: null,
+      bomb_id: null,
+      message: "gym fails",
+      data_json: JSON.stringify({ day: "2027-01-01", state: "fail", failing: ["a", "b"], probeKey: "gym|t" }),
+    });
+    expect(e).toMatchObject({ target: "gym", data: { day: "2027-01-01", state: "fail", failedTests: 2 } });
+    expect(pageEvent({ ...e, target_id: null, bomb_id: null, data_json: "{broken" }).data).toBeUndefined();
+  });
+
+  it("reads a window from a shift and survives a broken config", () => {
+    const row = {
+      id: "s",
+      started_at: "2026-12-21T00:00:00.000Z",
+      ended_at: null,
+      planned_hours: 1,
+      status: "running" as const,
+      restarts: 0,
+    };
+    expect(shiftWindow({ ...row, config_json: "{" })).toEqual({
+      firstDay: "2026-12-21",
+      lastDay: "2026-12-21",
+      days: 0,
+      targets: [],
+      workers: null,
+    });
+  });
+
+  it("tells page paths and safe files apart", () => {
+    expect(isPagePath("/bombs/b1/")).toBe(true);
+    expect(isPagePath("/bombs/../x")).toBe(false);
+    expect(staticFile("/nowhere", "/%E0")).toBeUndefined();
+    expect(staticFile("/nowhere", "/.env")).toBeUndefined();
+    expect(staticFile("/nowhere", "/")).toContain("index.html");
+  });
+});

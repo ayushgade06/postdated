@@ -23,7 +23,7 @@ import {
   type SweepPayload,
   sweepPayloadSchema,
 } from "./queue.js";
-import { type Health, type LockServer, PortInUseError } from "./server.js";
+import { type Health, type LockServer, PortInUseError, type ServerApi } from "./server.js";
 import type { SonarClient } from "./sonar.js";
 import { localPath, type PrepareOutcome, type RunFn, record } from "./targets.js";
 import { jobSpan, tracedFileSink } from "./tracing.js";
@@ -82,7 +82,7 @@ export interface CrewDeps {
   removeFile: (path: string) => void;
   writeFile: (path: string, text: string) => void;
   onSignal: (handler: () => void) => () => void;
-  startServer: (port: number, health: () => Health) => Promise<LockServer>;
+  startServer: (port: number, health: () => Health, api?: ServerApi) => Promise<LockServer>;
   openQueue: (o: QueueOptions) => Queue;
   out: (line: string) => void;
   timings: Timings;
@@ -298,7 +298,11 @@ export async function runShift(
   let server = shared.server;
   if (!server) {
     try {
-      server = await deps.startServer(o.port ?? config.port, () => ({ ok: true, ...health }));
+      server = await deps.startServer(o.port ?? config.port, () => ({ ok: true, ...health }), {
+        ledger,
+        config,
+        dataDir,
+      });
     } catch (error) {
       if (error instanceof PortInUseError) {
         deps.out(error.message);
@@ -339,7 +343,16 @@ export async function runShift(
     if (o.manual) ledger.addManual(o.manual.command, o.manual.options);
     const log: NightLog = openNightLog(dataDir, shiftId, deps.now, deps.out);
     const say = (who: Who, what: string, kind: string, data?: Record<string, unknown>) => {
-      ledger.addEvent({ shiftId, at: new Date(deps.now()).toISOString(), level: "info", kind, message: what, data });
+      const targetId = typeof data?.targetId === "string" ? data.targetId : undefined;
+      ledger.addEvent({
+        shiftId,
+        at: new Date(deps.now()).toISOString(),
+        level: "info",
+        kind,
+        message: what,
+        data,
+        ...(targetId ? { targetId } : {}),
+      });
       log.line(who, what);
     };
     const warn = (message: string, data?: Record<string, unknown>) => {
@@ -496,6 +509,7 @@ export async function runShift(
             ? "fail"
             : "pass";
       const data = {
+        targetId: p.targetId,
         day: p.day,
         state,
         kept,

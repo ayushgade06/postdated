@@ -22,7 +22,7 @@ describe("startServer", () => {
       expect(missing.status).toBe(404);
       expect(await missing.json()).toEqual({ error: { code: "not_found", message: "No route for GET /nope" } });
       const post = await fetch(`http://${HOST}:${port}/healthz`, { method: "POST" });
-      expect(post.status).toBe(404);
+      expect(post.status).toBe(405);
       const second = startServer(port, () => ({ ok: true, shift: null, lastHeartbeat: null }));
       await expect(second).rejects.toBeInstanceOf(PortInUseError);
       await expect(second).rejects.toThrow(
