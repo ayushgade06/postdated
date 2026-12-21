@@ -27,7 +27,7 @@ import {
   type SonarClient,
   syncBombsFile,
 } from "./sonar.js";
-import { GateBroken, type GateCheck, type GateInput, runTimeGate } from "./timegate.js";
+import { type GateBlame, GateBroken, type GateCheck, type GateInput, runTimeGate } from "./timegate.js";
 
 /** What the gate needs beyond the fixer: probes, the prepared targets, SonarQube. */
 export interface GatingServices {
@@ -91,7 +91,7 @@ async function worktreeWithTry(s: ChainServices, target: Target, bomb: BombRow, 
   await resetWorktree(s.run, tree);
   const applied = await s.run("git", ["-C", tree, "apply", "--whitespace=nowarn", attempt.diff_path as string]);
   if (applied.code !== 0)
-    throw new GateBroken(`the try's patch no longer applies: ${applied.stderr.trim().split("\n")[0]}`);
+    throw new GateBroken(`the try's patch no longer applies: ${applied.stderr.trim().split("\n")[0]}`, "bomb");
   return tree;
 }
 
@@ -101,7 +101,7 @@ export function openTry(s: ChainServices, bombId: string, number?: number): Atte
   return number === undefined ? tries.at(-1) : tries.find((a) => a.number === number);
 }
 
-/** Two gates in a row whose machinery failed (not the fix) stop merging for the rest of the shift. */
+/** Gates of two different bombs in a row that could not run for a reason outside the bomb stop merging. */
 export function mergingStopped(s: ChainServices): boolean {
   const row = s.ledger.db
     .prepare("SELECT COUNT(*) AS n FROM events WHERE shift_id = ? AND kind = 'merge.stopped'")
@@ -109,25 +109,60 @@ export function mergingStopped(s: ChainServices): boolean {
   return row.n > 0;
 }
 
-function noteGateMachinery(s: ChainServices, bomb: BombRow, broken: string | undefined): void {
+/** A gate that could not run because of the bomb's own fix this many times leaves the bomb to a person. */
+export const GATE_BROKEN_LIMIT = 3;
+/** Pauses before a broken gate runs again: after the first, second, then every later failure. */
+export const GATE_RETRY_MS = [2 * 60_000, 5 * 60_000, 10 * 60_000] as const;
+
+/** Machinery events: `gate.ran`, `gate.broken` (outside the bomb), `gate.fix_broken` (the bomb's own fix). */
+const GATE_EVENT = { outside: "gate.broken", bomb: "gate.fix_broken" } as const;
+
+function gateEventsOf(s: ChainServices, bombId: string, kinds: readonly string[]): number {
+  const row = s.ledger.db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM events WHERE shift_id = ? AND bomb_id = ? AND kind IN (${kinds.map(() => "?").join(", ")})`,
+    )
+    .get(s.shiftId, bombId, ...kinds) as { n: number };
+  return row.n;
+}
+
+/** How long a broken gate of the bomb waits before it runs again: 2, 5, then 10 minutes. */
+export function gateRetryMs(s: ChainServices, bombId: string): number {
+  const n = gateEventsOf(s, bombId, Object.values(GATE_EVENT));
+  return GATE_RETRY_MS[Math.min(Math.max(n, 1), GATE_RETRY_MS.length) - 1] as number;
+}
+
+/** How many times the bomb's gate could not run because of its own fix, this shift. */
+export function ownGateFailures(s: ChainServices, bombId: string): number {
+  return gateEventsOf(s, bombId, [GATE_EVENT.bomb]);
+}
+
+export function noteGateMachinery(
+  s: ChainServices,
+  bomb: BombRow,
+  broken?: { reason: string; blame: GateBlame },
+): void {
   s.ledger.addEvent({
     shiftId: s.shiftId,
     level: broken ? "error" : "info",
-    kind: broken ? "gate.broken" : "gate.ran",
+    kind: broken ? GATE_EVENT[broken.blame] : "gate.ran",
     targetId: bomb.target_id,
     bombId: bomb.id,
-    message: broken ? `gate of ${bomb.id} could not run: ${broken}` : `gate of ${bomb.id} ran`,
+    message: broken ? `gate of ${bomb.id} could not run: ${broken.reason}` : `gate of ${bomb.id} ran`,
+    ...(broken ? { data: { blame: broken.blame } } : {}),
   });
-  if (!broken || mergingStopped(s)) return;
+  // A bomb's own broken fix never counts toward the night-wide stop, nor breaks a row of the others.
+  if (broken?.blame !== "outside" || mergingStopped(s)) return;
   const last = s.ledger.db
     .prepare(
-      "SELECT kind FROM events WHERE shift_id = ? AND kind IN ('gate.ran', 'gate.broken') ORDER BY id DESC LIMIT 2",
+      "SELECT kind, bomb_id FROM events WHERE shift_id = ? AND kind IN ('gate.ran', 'gate.broken') ORDER BY id DESC LIMIT 2",
     )
-    .all(s.shiftId) as { kind: string }[];
-  if (last.length === 2 && last.every((r) => r.kind === "gate.broken")) {
+    .all(s.shiftId) as { kind: string; bomb_id: string | null }[];
+  const [a, b] = last;
+  if (a && b && a.kind === "gate.broken" && b.kind === "gate.broken" && a.bomb_id !== b.bomb_id) {
     s.say(
       "gatekeeper",
-      `STOP: two gates in a row could not run (${broken}); no more merges this night`,
+      `STOP: gates of two bombs in a row could not run (${broken.reason}); no more merges this night`,
       "merge.stopped",
       { bombId: bomb.id },
     );
@@ -135,7 +170,7 @@ function noteGateMachinery(s: ChainServices, bomb: BombRow, broken: string | und
 }
 
 export type GateTryOutcome =
-  { kind: "passed" } | { kind: "rejected"; reasons: string[] } | { kind: "broken"; reason: string };
+  { kind: "passed" } | { kind: "rejected"; reasons: string[] } | { kind: "broken"; reason: string; blame: GateBlame };
 
 /** G1 to G6 for one try; the checks go to the ledger, the bomb becomes `gated` when G1 to G5 pass. */
 export async function gateTry(s: ChainServices, bomb: BombRow, attempt: AttemptRow): Promise<GateTryOutcome> {
@@ -167,7 +202,7 @@ export async function gateTry(s: ChainServices, bomb: BombRow, attempt: AttemptR
       randomId: s.randomId,
       home: g.home,
     });
-    noteGateMachinery(s, bomb, undefined);
+    noteGateMachinery(s, bomb);
     for (const c of out.checks) {
       s.ledger.recordGate({
         attempt_id: attempt.id,
@@ -183,8 +218,9 @@ export async function gateTry(s: ChainServices, bomb: BombRow, attempt: AttemptR
     return { kind: "passed" };
   } catch (error) {
     const reason = (error as Error).message;
-    noteGateMachinery(s, bomb, reason);
-    return { kind: "broken", reason };
+    const blame: GateBlame = error instanceof GateBroken ? error.blame : "outside";
+    noteGateMachinery(s, bomb, { reason, blame });
+    return { kind: "broken", reason, blame };
   }
 }
 
@@ -441,15 +477,23 @@ async function gateStep(s: ChainServices, p: Step<"gate">, l: StepLease): Promis
   const { bomb, attempt } = found;
   const out = await gateTry(s, bomb, attempt);
   if (out.kind === "broken") {
+    const own = out.blame === "bomb" ? ownGateFailures(s, bomb.id) : 0;
+    if (own >= GATE_BROKEN_LIMIT) {
+      const reason = `the gate could not run ${plural(own, "time")} because of its fix: ${out.reason}`;
+      s.ledger.updateBomb(bomb.id, { status: "needs_human", dismiss_reason: reason.slice(0, 1_000) }, at(s));
+      s.say("gatekeeper", `${bomb.id}: ${reason}; left for a person`, "bomb.needs_human", { bombId: bomb.id });
+      l.crew.complete(l.leaseId, { needsHuman: true });
+      return "needs human";
+    }
+    const waitMs = gateRetryMs(s, bomb.id);
+    const whose = out.blame === "bomb" ? `its fix, ${own} of ${GATE_BROKEN_LIMIT}` : "outside the bomb";
     s.say(
       "gatekeeper",
-      `${bomb.id} try ${p.try}: the gate could not run (${out.reason}); tried again later`,
-      "gate.broken",
-      {
-        bombId: bomb.id,
-      },
+      `${bomb.id} try ${p.try}: the gate could not run (${whose}: ${out.reason}); tried again in ${waitMs / 60_000} minutes`,
+      "gate.retry",
+      { bombId: bomb.id, blame: out.blame },
     );
-    l.crew.fail(l.leaseId, out.reason, 60_000);
+    l.crew.fail(l.leaseId, out.reason, waitMs);
     return "broken";
   }
   if (out.kind === "rejected") {
