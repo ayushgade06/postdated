@@ -54,6 +54,15 @@ CREATE TABLE IF NOT EXISTS attempts (
   outcome TEXT, reason TEXT, final_text TEXT, diff_path TEXT, files_changed INTEGER, lines_changed INTEGER,
   touches_product INTEGER, started_at TEXT, finished_at TEXT, UNIQUE (bomb_id, number)
 );
+CREATE TABLE IF NOT EXISTS gates (
+  attempt_id TEXT REFERENCES attempts (id), check_id TEXT,
+  result TEXT CHECK (result IN ('pass','fail','not_run')), detail TEXT, finished_at TEXT,
+  PRIMARY KEY (attempt_id, check_id)
+);
+CREATE TABLE IF NOT EXISTS pulls (
+  attempt_id TEXT PRIMARY KEY REFERENCES attempts (id), repo TEXT, number INTEGER, url TEXT, state TEXT,
+  merged_at TEXT, UNIQUE (repo, number)
+);
 CREATE TABLE IF NOT EXISTS model_calls (
   id TEXT PRIMARY KEY, shift_id TEXT, bomb_id TEXT, role TEXT, model TEXT, input_tokens INTEGER,
   output_tokens INTEGER, cost_usd REAL, outcome TEXT, at TEXT
@@ -96,6 +105,27 @@ export type AttemptChange = Partial<
     | "finished_at"
   >
 >;
+
+export type GateResult = "pass" | "fail" | "not_run";
+
+/** One check (G1 to G7) of one fix try. */
+export interface GateRow {
+  attempt_id: string;
+  check_id: string;
+  result: GateResult;
+  detail: string | null;
+  finished_at: string;
+}
+
+/** The pull request of a bomb's branch on its mirror; `attempt_id` is the newest try pushed to it. */
+export interface PullRow {
+  attempt_id: string;
+  repo: string;
+  number: number;
+  url: string;
+  state: string;
+  merged_at: string | null;
+}
 
 export interface ModelCallRow {
   id: string;
@@ -164,7 +194,16 @@ export const DIAGNOSIS_COLUMNS = [
 ] as const;
 
 export type BombChange = Partial<
-  Pick<BombRow, "status" | "end_utc" | "bisect_1" | "bisect_2" | "dismiss_reason" | (typeof DIAGNOSIS_COLUMNS)[number]>
+  Pick<
+    BombRow,
+    | "status"
+    | "end_utc"
+    | "bisect_1"
+    | "bisect_2"
+    | "dismiss_reason"
+    | "sonar_issue"
+    | (typeof DIAGNOSIS_COLUMNS)[number]
+  >
 >;
 
 /** One instant the ledger knows for a set of tests: did any of them fail there? */
@@ -373,6 +412,12 @@ export interface Ledger {
   insertAttempt(row: AttemptRow): void;
   updateAttempt(id: string, change: AttemptChange): void;
   attemptsOf(bombId: string): AttemptRow[];
+  /** Writes one gate check; a check written again for the same try replaces the first. */
+  recordGate(row: GateRow): void;
+  gatesOf(attemptId: string): GateRow[];
+  /** Saves a pull request; the same `(repo, number)` again moves it to the newer try. */
+  savePull(row: PullRow): void;
+  pullOfBomb(bombId: string): PullRow | undefined;
   recordModelCall(row: ModelCallRow): void;
   modelCallsOf(bombId: string): ModelCallRow[];
   /** Every recorded model cost, all time, in USD (unknown costs count as 0). */
@@ -472,6 +517,20 @@ export function openLedger(file: string): Ledger {
     INSERT INTO model_calls (id, shift_id, bomb_id, role, model, input_tokens, output_tokens, cost_usd, outcome, at)
     VALUES (:id, :shift_id, :bomb_id, :role, :model, :input_tokens, :output_tokens, :cost_usd, :outcome, :at)`);
   const modelCallsOf = db.prepare("SELECT * FROM model_calls WHERE bomb_id = ? ORDER BY at, id");
+  const recordGate = db.prepare(`
+    INSERT INTO gates (attempt_id, check_id, result, detail, finished_at)
+    VALUES (:attempt_id, :check_id, :result, :detail, :finished_at)
+    ON CONFLICT (attempt_id, check_id) DO UPDATE SET result = excluded.result, detail = excluded.detail,
+      finished_at = excluded.finished_at`);
+  const gatesOf = db.prepare("SELECT * FROM gates WHERE attempt_id = ? ORDER BY check_id");
+  const savePull = db.prepare(`
+    INSERT INTO pulls (attempt_id, repo, number, url, state, merged_at)
+    VALUES (:attempt_id, :repo, :number, :url, :state, :merged_at)
+    ON CONFLICT (repo, number) DO UPDATE SET attempt_id = excluded.attempt_id, url = excluded.url,
+      state = excluded.state, merged_at = excluded.merged_at`);
+  const pullOfBomb = db.prepare(`
+    SELECT p.* FROM pulls p JOIN attempts a ON a.id = p.attempt_id WHERE a.bomb_id = ?
+    ORDER BY a.number DESC LIMIT 1`);
   const modelSpend = db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM model_calls");
   const insertEvent = db.prepare(`
     INSERT INTO events (shift_id, at, level, kind, target_id, bomb_id, message, data_json)
@@ -678,7 +737,15 @@ export function openLedger(file: string): Ledger {
       }
     },
     updateBomb: (id, change, at) => {
-      const allowed: string[] = ["status", "end_utc", "bisect_1", "bisect_2", "dismiss_reason", ...DIAGNOSIS_COLUMNS];
+      const allowed: string[] = [
+        "status",
+        "end_utc",
+        "bisect_1",
+        "bisect_2",
+        "dismiss_reason",
+        "sonar_issue",
+        ...DIAGNOSIS_COLUMNS,
+      ];
       for (const [column, value] of Object.entries(change)) {
         if (!allowed.includes(column)) throw new Error(`Cannot update bombs.${column}`);
         db.prepare(`UPDATE bombs SET ${column} = ?, updated_at = ? WHERE id = ?`).run(value ?? null, at, id);
@@ -750,6 +817,14 @@ export function openLedger(file: string): Ledger {
       }
     },
     attemptsOf: (bombId) => attemptsOf.all(bombId) as unknown as AttemptRow[],
+    recordGate: (row) => {
+      recordGate.run({ ...row });
+    },
+    gatesOf: (attemptId) => gatesOf.all(attemptId) as unknown as GateRow[],
+    savePull: (row) => {
+      savePull.run({ ...row });
+    },
+    pullOfBomb: (bombId) => pullOfBomb.get(bombId) as PullRow | undefined,
     recordModelCall: (row) => {
       insertModelCall.run({ ...row });
     },

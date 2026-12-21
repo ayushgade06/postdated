@@ -112,7 +112,9 @@ describe("bombs", () => {
       bisect_2: "2027-03-01T00:00:00Z",
       updated_at: "2026-12-20T21:00:00.000Z",
     });
-    expect(() => l.updateBomb(one, { sonar_issue: "x" } as never, AT)).toThrow(/Cannot update bombs.sonar_issue/);
+    expect(() => l.updateBomb(one, { shift_id: "x" } as never, AT)).toThrow(/Cannot update bombs.shift_id/);
+    l.updateBomb(one, { sonar_issue: "AZ-issue" }, AT);
+    expect(l.getBomb(one)?.sonar_issue).toBe("AZ-issue");
     l.updateBomb(one, { class: "fixed_date", in_test: 1, line: 12, confidence: 0.9 }, AT);
     expect(l.getBomb(one)).toMatchObject({ class: "fixed_date", in_test: 1, line: 12, confidence: 0.9 });
     expect(l.bombsOfShift("s1").map((b) => [b.target_id, b.break_utc])).toEqual([
