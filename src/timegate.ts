@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { riskyDays } from "./calendar.js";
 import type { Target } from "./config.js";
 import { isAllowedPath } from "./fixer.js";
@@ -159,26 +162,71 @@ export function gateImageTag(targetId: string, attemptId: string): string {
   return `postdated/${targetId}-gate:${attemptId.toLowerCase().replaceAll(/[^a-z0-9_.-]/g, "-")}`;
 }
 
-const SAFE_PATH = /^[A-Za-z0-9_./@+()[\] -]+$/;
+/** The folder of the gate's build context that holds the changed files, at their paths. */
+export const GATE_FILES = "files";
 
-/** `FROM` the target's image; each changed file copied to `/w/<path>` (1000:1000), deleted ones removed. */
+/**
+ * Any relative path a project can hold: brackets, parentheses, spaces, `*`, `?`, unicode. Refused: absolute,
+ * empty, `.` or `..` parts, backslashes and control characters.
+ */
+export function checkGatePath(path: string): void {
+  const parts = path.split("/");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused here.
+  const bad = /[\u0000-\u001f\u007f\\]/.test(path) || parts.some((p) => p === "" || p === "." || p === "..");
+  if (bad) throw new Error(`Refused path in the diff: ${JSON.stringify(path)}`);
+}
+
+/**
+ * `FROM` the target's image; the staged changed files (see `stageGateContext`) copied over `/w` (1000:1000),
+ * deleted ones removed. No file path is ever a COPY source: BuildKit reads `[`, `*` and `?` there as a pattern,
+ * even in the JSON form. `RUN` in exec form runs no shell, so no path is expanded either.
+ */
 export function gateDockerfile(baseImage: string, files: readonly DiffFile[]): string {
+  for (const f of files) checkGatePath(f.path);
   const lines = [`FROM ${baseImage}`];
-  for (const f of files) {
-    if (!SAFE_PATH.test(f.path) || f.path.split("/").includes("..") || f.path.startsWith("/")) {
-      throw new Error(`Refused path in the diff: ${JSON.stringify(f.path)}`);
-    }
-    if (f.deleted) lines.push(`RUN rm -f ${JSON.stringify(`/w/${f.path}`)}`);
-    else lines.push(`COPY --chown=1000:1000 ${JSON.stringify([f.path, `/w/${f.path}`])}`);
-  }
+  if (files.some((f) => !f.deleted)) lines.push(`COPY --chown=1000:1000 ["${GATE_FILES}/", "/w/"]`);
+  const gone = files.filter((f) => f.deleted).map((f) => `/w/${f.path}`);
+  if (gone.length > 0) lines.push(`RUN ${JSON.stringify(["rm", "-f", "--", ...gone])}`);
   return `${lines.join("\n")}\n`;
 }
 
+/** Copies each changed (not deleted) file of the fixed tree to `<dir>/files/<path>`: the gate's build context. */
+export function stageGateContext(tree: string, files: readonly DiffFile[], dir: string): void {
+  mkdirSync(join(dir, GATE_FILES), { recursive: true });
+  for (const f of files) {
+    checkGatePath(f.path);
+    if (f.deleted) continue;
+    const to = join(dir, GATE_FILES, ...f.path.split("/"));
+    mkdirSync(dirname(to), { recursive: true });
+    try {
+      cpSync(join(tree, ...f.path.split("/")), to, { verbatimSymlinks: true });
+    } catch (error) {
+      throw new Error(`changed file ${JSON.stringify(f.path)} could not be staged: ${(error as Error).message}`);
+    }
+  }
+}
+
+/** Words in a failed `docker build` that point at Docker or the host, not at the files of the fix. */
+const OUTSIDE_BUILD =
+  /cannot connect to the docker daemon|is the docker daemon running|error during connect|docker daemon is not running|no space left on device|connection refused|i\/o timeout|tls handshake timeout|ENOENT|not recognized as an internal or external command/i;
+
 // ---------------------------------------------------------------- the probes (G1 to G4)
 
-/** The machinery failed (image build, void probes), not the fix: the try is not consumed. */
+/**
+ * Who a gate that could not run is held against: `bomb` when the bomb's own fix made it fail (its files, its
+ * gate image); `outside` when the cause lies outside the bomb (Docker down, disk full, GitHub unreachable).
+ */
+export type GateBlame = "bomb" | "outside";
+
+/** The machinery failed (image build, void probes), not a check: the try is not consumed. */
 export class GateBroken extends Error {
   override name = "GateBroken";
+  constructor(
+    message: string,
+    readonly blame: GateBlame = "outside",
+  ) {
+    super(message);
+  }
 }
 
 export interface GateInput {
@@ -203,6 +251,8 @@ export interface GateInput {
   now: () => number;
   randomId: () => string;
   home?: string | undefined;
+  /** Where the gate's build context is staged; the system's temp folder by default. */
+  tmpDir?: string | undefined;
 }
 
 export interface GateOutcome {
@@ -255,17 +305,25 @@ export async function runTimeGate(g: GateInput): Promise<GateOutcome> {
   let image: string | undefined;
   if (docker) {
     if (!g.base.image) throw new GateBroken(`${g.target.id} has no image: run postdated prepare first`);
-    image = gateImageTag(g.target.id, g.attemptId);
-    let dockerfile: string;
+    const files = parseUnifiedDiff(g.patch);
+    const context = mkdtempSync(join(g.tmpDir ?? tmpdir(), "pd-gate-"));
     try {
-      dockerfile = gateDockerfile(g.base.image, parseUnifiedDiff(g.patch));
-    } catch (error) {
-      throw new GateBroken((error as Error).message);
-    }
-    const built = await g.run("docker", ["build", "--tag", image, "--file", "-", g.tree], { input: dockerfile });
-    if (built.code !== 0) {
-      const tail = (built.stderr || built.stdout).trim().split("\n").slice(-3).join(" / ");
-      throw new GateBroken(`gate image build failed: ${tail}`);
+      let dockerfile: string;
+      try {
+        dockerfile = gateDockerfile(g.base.image, files);
+        stageGateContext(g.tree, files, context);
+      } catch (error) {
+        throw new GateBroken((error as Error).message, "bomb");
+      }
+      image = gateImageTag(g.target.id, g.attemptId);
+      const built = await g.run("docker", ["build", "--tag", image, "--file", "-", context], { input: dockerfile });
+      if (built.code !== 0) {
+        const text = built.stderr || built.stdout;
+        const tail = text.trim().split("\n").slice(-3).join(" / ");
+        throw new GateBroken(`gate image build failed: ${tail}`, OUTSIDE_BUILD.test(text) ? "outside" : "bomb");
+      }
+    } finally {
+      rmSync(context, { recursive: true, force: true });
     }
   }
   try {

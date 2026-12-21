@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { type BombRow, openLedger } from "../src/ledger.js";
@@ -13,6 +16,7 @@ import {
   plusSeconds,
   plusYears,
   runTimeGate,
+  stageGateContext,
 } from "../src/timegate.js";
 import { failing, result } from "./crew-harness.js";
 import { gymPassFails } from "./gym-formula.js";
@@ -86,16 +90,42 @@ const bomb: BombRow = {
   updated_at: "2026-12-20T00:00:00Z",
 };
 
+/** A worktree on disk holding every file the patch changes. */
+function treeOf(patch: string): string {
+  const tree = mkdtempSync(join(tmpdir(), "pd-tree-"));
+  for (const f of parseUnifiedDiff(patch)) {
+    if (f.deleted) continue;
+    const file = join(tree, ...f.path.split("/"));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `// ${f.path}\n`);
+  }
+  return tree;
+}
+
 function gate(
   kind: Kind,
-  o: { runner?: "docker" | "process"; build?: number; ledger?: ReturnType<typeof openLedger> } = {},
+  o: {
+    runner?: "docker" | "process";
+    build?: number;
+    buildError?: string;
+    tree?: string;
+    ledger?: ReturnType<typeof openLedger>;
+  } = {},
 ) {
   const ledger = o.ledger ?? openLedger(":memory:");
   const probes: ProbeRequest[] = [];
   const runs: string[][] = [];
+  const staged: string[][] = [];
+  const tree = o.tree ?? treeOf(PATCHES[kind]);
   const run: RunFn = async (command, args) => {
     runs.push([command, ...args]);
-    return { code: args[0] === "build" ? (o.build ?? 0) : 0, stdout: "", stderr: "no space left" };
+    if (args[0] === "build")
+      staged.push(readdirSync(join(args.at(-1) as string, "files"), { recursive: true }) as string[]);
+    return {
+      code: args[0] === "build" ? (o.build ?? 0) : 0,
+      stdout: "",
+      stderr: o.buildError ?? "ERROR: failed to solve: lstat /x: no such file or directory",
+    };
   };
   let n = 0;
   const done = runTimeGate({
@@ -106,7 +136,7 @@ function gate(
     bomb,
     tests: [PASS],
     attemptId: "a-1",
-    tree: "/work/bdeb118",
+    tree,
     patch: PATCHES[kind],
     window: { from: "2026-12-20", to: "2027-12-29" },
     maxChangedLines: 80,
@@ -119,7 +149,7 @@ function gate(
     now: () => NOW,
     randomId: () => `p${++n}`,
   });
-  return { done, probes, runs, ledger };
+  return { done, probes, runs, staged, ledger, tree };
 }
 
 describe("diff rules (G5)", () => {
@@ -196,7 +226,9 @@ describe("the time gate", () => {
     ]);
     expect(out.checks.find((c) => c.id === "G6")?.detail).toBe("not built yet");
     const tag = gateImageTag("gym-pass", "a-1");
-    expect(g.runs[0]).toEqual(["docker", "build", "--tag", tag, "--file", "-", "/work/bdeb118"]);
+    expect(g.runs[0]?.slice(0, 6)).toEqual(["docker", "build", "--tag", tag, "--file", "-"]);
+    expect(g.runs[0]?.[6]).not.toBe(g.tree);
+    expect(g.staged[0]?.map((p) => p.replaceAll("\\", "/")).sort()).toEqual(["test", "test/pass.test.js"]);
     expect(g.runs.at(-1)).toEqual(["docker", "image", "rm", "--force", tag]);
     expect(g.probes.every((p) => p.purpose === "gate" && p.clock === "frozen")).toBe(true);
     expect(g.probes.filter((p) => p.treeSha !== "base").every((p) => p.image === tag)).toBe(true);
@@ -247,21 +279,65 @@ describe("the time gate", () => {
     const g = gate("good", { runner: "process" });
     expect((await g.done).passed).toBe(true);
     expect(g.runs).toEqual([]);
-    expect(g.probes.filter((p) => p.treeSha !== "base").every((p) => p.workdir === "/work/bdeb118")).toBe(true);
+    expect(g.probes.filter((p) => p.treeSha !== "base").every((p) => p.workdir === g.tree)).toBe(true);
   });
 
-  it("says the machinery broke when the gate image does not build", async () => {
-    await expect(gate("good", { build: 1 }).done).rejects.toThrow(GateBroken);
+  it("blames the bomb when its gate image does not build, and Docker or the host when they are the cause", async () => {
+    const own = await gate("good", { build: 1 }).done.catch((e: unknown) => e);
+    expect(own).toBeInstanceOf(GateBroken);
+    expect((own as GateBroken).blame).toBe("bomb");
+    for (const buildError of [
+      "ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+      "ERROR: failed to copy: write /var/lib/docker/x: no space left on device",
+    ]) {
+      const out = await gate("good", { build: 1, buildError }).done.catch((e: unknown) => e);
+      expect((out as GateBroken).blame, buildError).toBe("outside");
+    }
   });
 
-  it("refuses a path that leaves the project and removes deleted files", () => {
-    expect(() => gateDockerfile("img", [{ path: "../x", deleted: false, added: [], removed: [] }])).toThrow(/Refused/);
+  it("blames the bomb when a changed file is missing from its worktree", async () => {
+    const out = await gate("good", { tree: mkdtempSync(join(tmpdir(), "pd-empty-")) }).done.catch((e: unknown) => e);
+    expect(out).toBeInstanceOf(GateBroken);
+    expect((out as GateBroken).blame).toBe("bomb");
+    expect((out as Error).message).toMatch(/changed file "test\/pass.test.js" could not be staged/);
+  });
+
+  it("refuses a path that leaves the project; copies the staged folder, never a path; removes deleted files", () => {
+    for (const path of ["../x", "/etc/passwd", "a//b", "a\\b", "a\nb"]) {
+      expect(() => gateDockerfile("img", [{ path, deleted: false, added: [], removed: [] }]), path).toThrow(/Refused/);
+    }
     expect(
       gateDockerfile("img", [
         { path: "test/a.test.js", deleted: false, added: [], removed: [] },
-        { path: "test/b.test.js", deleted: true, added: [], removed: [] },
+        { path: "test/b [x].test.js", deleted: true, added: [], removed: [] },
       ]),
-    ).toBe('FROM img\nCOPY --chown=1000:1000 ["test/a.test.js","/w/test/a.test.js"]\nRUN rm -f "/w/test/b.test.js"\n');
+    ).toBe('FROM img\nCOPY --chown=1000:1000 ["files/", "/w/"]\nRUN ["rm","-f","--","/w/test/b [x].test.js"]\n');
+    expect(gateDockerfile("img", [{ path: "a.js", deleted: true, added: [], removed: [] }])).toBe(
+      'FROM img\nRUN ["rm","-f","--","/w/a.js"]\n',
+    );
     expect(plusYears("2028-02-29T00:00:00Z", 100)).toBe("2128-02-29T00:00:00Z");
+  });
+
+  it.each([
+    "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts",
+    "test/my tests (copy)/café pass.test.js",
+  ])("stages %s at its own path, whatever its characters", (path) => {
+    const patch = `${head(path)}-a\n+b\n${head("gone [x].js")}`.replace(
+      `diff --git a/gone [x].js b/gone [x].js\n`,
+      `diff --git a/gone [x].js b/gone [x].js\ndeleted file mode 100644\n`,
+    );
+    const files = parseUnifiedDiff(patch);
+    expect(files.map((f) => [f.path, f.deleted])).toEqual([
+      [path, false],
+      ["gone [x].js", true],
+    ]);
+    const tree = treeOf(patch);
+    const context = mkdtempSync(join(tmpdir(), "pd-ctx-"));
+    stageGateContext(tree, files, context);
+    expect(readFileSync(join(context, "files", ...path.split("/")), "utf8")).toBe(`// ${path}\n`);
+    expect(readdirSync(join(context, "files"))).toEqual([path.split("/")[0]]);
+    expect(gateDockerfile("img", files)).toBe(
+      'FROM img\nCOPY --chown=1000:1000 ["files/", "/w/"]\nRUN ["rm","-f","--","/w/gone [x].js"]\n',
+    );
   });
 });
