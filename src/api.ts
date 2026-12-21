@@ -146,9 +146,27 @@ export function listShifts(ledger: Ledger): ShiftSummary[] {
   return rows.map((r) => shiftSummary(ledger, r));
 }
 
-export function bombCountsByStatus(ledger: Ledger, shiftId: string): Record<string, number> {
+/**
+ * The bombs of a shift: those it found, and those found earlier that hold its failing days (a shift run again
+ * over the same window keeps its days and finds no new bomb). By break instant.
+ */
+export function shiftBombs(ledger: Ledger, shift: ShiftRow): BombRow[] {
+  const out = ledger.bombsOfShift(shift.id);
+  const ids = new Set(out.map((b) => b.id));
+  for (const day of shiftDays(ledger, shift)) {
+    for (const id of day.bombIds) {
+      const bomb = ids.has(id) ? undefined : ledger.getBomb(id);
+      if (!bomb) continue;
+      ids.add(id);
+      out.push(bomb);
+    }
+  }
+  return out.sort((a, b) => a.break_utc.localeCompare(b.break_utc) || a.id.localeCompare(b.id));
+}
+
+export function bombCountsByStatus(ledger: Ledger, shift: ShiftRow): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const b of ledger.bombsOfShift(shiftId)) out[b.status] = (out[b.status] ?? 0) + 1;
+  for (const b of shiftBombs(ledger, shift)) out[b.status] = (out[b.status] ?? 0) + 1;
   return out;
 }
 
@@ -181,7 +199,7 @@ export function shiftDetail(ctx: ApiContext, id: string) {
       rebisectMinutes: config.limits.rebisectMinutes,
     },
     restartTimes: restartTimes(ledger, shift.id),
-    bombs: bombCountsByStatus(ledger, shift.id),
+    bombs: bombCountsByStatus(ledger, shift),
   };
 }
 
@@ -419,7 +437,7 @@ export function bombSummary(ledger: Ledger, b: BombRow) {
 
 export function bombsOf(ctx: ApiContext, id: string) {
   const shift = getShift(ctx.ledger, id);
-  return ctx.ledger.bombsOfShift(shift.id).map((b) => bombSummary(ctx.ledger, b));
+  return shiftBombs(ctx.ledger, shift).map((b) => bombSummary(ctx.ledger, b));
 }
 
 export const GATE_IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] as const;

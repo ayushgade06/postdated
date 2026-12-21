@@ -102,6 +102,7 @@ describe("reportFacts", () => {
       total: 750,
       decided: stats.decided,
       void: stats.void,
+      failing: 4,
       neverDecided: 750 - stats.decided - stats.void,
     });
     expect(facts.days.decided).toBe(9);
@@ -187,6 +188,33 @@ describe("reportFacts", () => {
     }
   });
 
+  it("a shift run again over kept days reports the earlier bombs that hold them", () => {
+    const f = fixture();
+    f.ledger.insertShift({
+      id: "s-again",
+      started_at: "2026-12-29T01:00:00.000Z",
+      ended_at: "2026-12-29T02:00:00.000Z",
+      planned_hours: 1,
+      status: "finished",
+      restarts: 0,
+      config_json: JSON.stringify({ firstDay: "2027-03-14", days: 2, targets: ["gym"], workers: 1 }),
+    });
+    for (const day of ["2027-03-14", "2027-03-15"]) {
+      f.ledger.addEvent({
+        shiftId: "s-again",
+        level: "info",
+        kind: "day",
+        targetId: "gym",
+        message: "gym fails",
+        data: { day, state: "fail", kept: true, failing: [PASS_TEST] },
+      });
+    }
+    const facts = reportFacts(f.ledger, "s-again", MODEL);
+    expect(facts.merged.map((m) => m.bombId)).toEqual([f.ids.merged]);
+    expect(facts.bombs).toEqual({ merged: 1 });
+    expect(templateText(facts).headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+  });
+
   it("refuses an unknown shift", () => {
     const f = fixture();
     expect(() => reportFacts(f.ledger, "nope", MODEL)).toThrow("No shift nope");
@@ -237,7 +265,12 @@ describe("the number check", () => {
     expect(unknownNumber(`${t.headline} ${t.lead}`, factNumbers(facts))).toBeUndefined();
     const open: ReportFacts = { ...facts, merged: [] };
     expect(templateText(open).headline).toBe("2 time bombs found. None fixed yet.");
-    expect(templateText({ ...open, open: [] }).headline).toBe("9 of 750 days tested. Nothing breaks so far.");
+    expect(templateText({ ...open, open: [] }).headline).toBe("4 days fail. No bomb pinned yet.");
+    const quiet = { ...open, open: [], days: { ...open.days, failing: 0 } };
+    expect(templateText(quiet).headline).toBe("9 of 750 days tested. Nothing breaks so far.");
+    expect(templateText({ ...quiet, days: { ...quiet.days, failing: 1 } }).headline).toBe(
+      "1 day fails. No bomb pinned yet.",
+    );
     expect(capWords("a b c, d", 3)).toBe("a b c.");
   });
 });

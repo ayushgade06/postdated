@@ -19,7 +19,7 @@ import {
   type Tokens,
   tokensOf,
 } from "./agents.js";
-import { probeCount, restartTimes, shiftDays, shiftWindow } from "./api.js";
+import { probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
 import type { Config } from "./config.js";
 import { FLAKY_REASON, type Ledger } from "./ledger.js";
 import { count, plural } from "./nightlog.js";
@@ -78,7 +78,7 @@ export interface ReportFacts {
   endedAt: string | null;
   targets: string[];
   window: { firstDay: string; lastDay: string; days: number };
-  days: { total: number; decided: number; void: number; neverDecided: number };
+  days: { total: number; decided: number; void: number; failing: number; neverDecided: number };
   probes: number;
   restarts: number;
   restartTimes: string[];
@@ -137,7 +137,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   if (!shift) throw new Error(`No shift ${shiftId}`);
   const w = shiftWindow(shift);
   const stats = ledger.shiftStats(shiftId);
-  const bombs = ledger.bombsOfShift(shiftId);
+  const bombs = shiftBombs(ledger, shift);
   const corrections: string[] = [];
 
   const total = w.days * w.targets.length;
@@ -232,7 +232,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     endedAt: shift.ended_at,
     targets: w.targets,
     window: { firstDay: w.firstDay, lastDay: w.lastDay, days: w.days },
-    days: { total, decided: stats.decided, void: stats.void, neverDecided },
+    days: { total, decided: stats.decided, void: stats.void, failing: stats.failing, neverDecided },
     probes: probeCount(ledger, shiftId),
     restarts: shift.restarts,
     restartTimes: restarts,
@@ -374,6 +374,13 @@ export function templateText(facts: ReportFacts): { headline: string; lead: stri
         `The first goes off at ${instantText(first.breakUtc)} on ${first.target}. Needs you says what to do about each.`,
         LEAD_WORDS,
       ),
+    };
+  }
+  if (facts.days.failing > 0) {
+    const n = facts.days.failing;
+    return {
+      headline: `${n} ${n === 1 ? "day fails" : "days fail"}. No bomb pinned yet.`,
+      lead: `${facts.targets.join(", ")} failed on ${n} of ${facts.days.decided} decided days. The crew has not pinned the instant yet.`,
     };
   }
   const all = facts.days.decided + facts.days.void === facts.days.total;
