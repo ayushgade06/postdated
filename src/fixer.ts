@@ -328,6 +328,13 @@ export async function openSupervisor(o: {
   };
 }
 
+/** `s` without any trailing characters from `chars` (a loop, not a backtracking regex). */
+export function trimTrailing(s: string, chars: string): string {
+  let end = s.length;
+  while (end > 0 && chars.includes(s.charAt(end - 1))) end--;
+  return s.slice(0, end);
+}
+
 /** A program on PATH, with PATHEXT on Windows (spawn runs without a shell, so it needs the absolute path). */
 export function findOnPath(
   name: string,
@@ -340,7 +347,7 @@ export function findOnPath(
   const exts = win ? ["", ...(env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").map((e) => e.toLowerCase())] : [""];
   for (const dir of dirs) {
     for (const ext of exts) {
-      const full = win ? `${dir.replace(/[\\/]+$/, "")}\\${name}${ext}` : `${dir.replace(/\/+$/, "")}/${name}${ext}`;
+      const full = win ? `${trimTrailing(dir, "\\/")}\\${name}${ext}` : `${trimTrailing(dir, "/")}/${name}${ext}`;
       if (ext === "" && win) continue;
       if (exists(full)) return full;
     }

@@ -14,6 +14,7 @@ import {
   scrubSecrets,
   tirionArgs,
   touchesProduct,
+  trimTrailing,
 } from "../src/fixer.js";
 
 const FINDING: Finding = {
@@ -132,6 +133,19 @@ describe("Tirion's command line", () => {
     );
     expect(findOnPath("tirion", { PATH: "/usr/bin:/usr/local/bin/" }, "linux", exists)).toBe("/usr/local/bin/tirion");
     expect(findOnPath("tirion", {}, "linux", exists)).toBeUndefined();
+    expect(findOnPath("tirion", { PATH: "/usr/local/bin///" }, "linux", exists)).toBe("/usr/local/bin/tirion");
+    expect(findOnPath("tirion", { Path: "C:\\bin\\/\\", PATHEXT: ".EXE" }, "win32", exists)).toBe(
+      "C:\\bin\\tirion.exe",
+    );
+  });
+
+  it("trims trailing slashes and backslashes without a regex", () => {
+    expect(trimTrailing("C:\\bin\\/\\", "\\/")).toBe("C:\\bin");
+    expect(trimTrailing("/usr/bin//", "/")).toBe("/usr/bin");
+    expect(trimTrailing("/usr/bin\\", "/")).toBe("/usr/bin\\");
+    expect(trimTrailing("///", "/")).toBe("");
+    expect(trimTrailing("", "/")).toBe("");
+    expect(trimTrailing("a/b", "/")).toBe("a/b");
   });
 });
 

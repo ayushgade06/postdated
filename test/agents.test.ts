@@ -11,6 +11,7 @@ import {
   type DetectiveContext,
   dataBlock,
   hasModelKey,
+  isTestFile,
   keyName,
   NO_MODEL_KEY,
   relativeImports,
@@ -129,6 +130,37 @@ describe("the Detective's input", () => {
       "../b.js",
       "./c",
     ]);
+  });
+
+  it("counts files under test directories or named .test/.spec as test files", () => {
+    for (const p of [
+      "test/a.js",
+      "tests/a.js",
+      "__tests__/a.js",
+      "src/test/a.js",
+      "pkg/__tests__/deep/a.ts",
+      "a.test.js",
+      "src/a.spec.ts",
+      "src/a.test.mjs",
+      "src/a.spec.cjs",
+      "src/a.test.tsx",
+      "src/a.spec.jsx",
+      "test/readme.md",
+    ]) {
+      expect(isTestFile(p), p).toBe(true);
+    }
+    for (const p of [
+      "src/a.js",
+      "src/testing/a.js",
+      "src/mytest/a.js",
+      "src/test.js",
+      "src/a.test.json",
+      "src/a.test.js.map",
+      "src/a.tests.js",
+      "test",
+    ]) {
+      expect(isTestFile(p), p).toBe(false);
+    }
   });
 });
 

@@ -162,7 +162,12 @@ export function buildDetectiveInput(f: DetectiveFacts): string {
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next"]);
-const TEST_FILE = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /(?:(?:^|\/)(?:test|tests|__tests__)\/)|(?:\.(?:test|spec)\.[cm]?[jt]sx?$)/;
+
+/** A `/`-separated path under a test directory, or named `*.test.*` / `*.spec.*`. */
+export function isTestFile(path: string): boolean {
+  return TEST_FILE.test(path);
+}
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 
 /** Every code file under `dir`, as `/`-separated relative paths. */
@@ -214,7 +219,7 @@ export function collectSources(
     add(named);
     if (!named || !known.has(named)) {
       const name = testName(f.testId);
-      for (const p of files.filter((x) => TEST_FILE.test(x))) {
+      for (const p of files.filter(isTestFile)) {
         if (read(p)?.includes(name)) add(p);
       }
     }
