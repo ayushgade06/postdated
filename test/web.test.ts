@@ -168,6 +168,17 @@ describe("the paper", () => {
   });
 });
 
+describe("the proof page", () => {
+  it("writes durations and the Future AGI line", () => {
+    expect(web.durationText(3304)).toBe("3.3 s");
+    expect(web.durationText(184_000)).toBe("3 min 4 s");
+    expect(web.durationText(null)).toBe("–");
+    expect(web.futureAgiText(true)).toContain("also sent to Future AGI");
+    expect(web.futureAgiText(false)).toContain("not sent");
+    expect(web.futureAgiText(null)).toContain("did not record");
+  });
+});
+
 describe("the bomb page", () => {
   it("colours diff lines by kind, headers left as context", () => {
     const kinds = web.diffLines("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same").map((l: Json) => l.kind);

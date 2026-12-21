@@ -10,6 +10,7 @@ import {
   shiftDetail,
   shiftSummary,
   shiftWindow,
+  traceOf,
 } from "./api.js";
 import type { Ledger } from "./ledger.js";
 import { currentReport, reportMarkdown } from "./report.js";
@@ -96,6 +97,8 @@ export function exportSite(o: ExportOptions): string[] {
   const report = currentReport(o.ledger, o.dataDir, id, o.config.model, o.now());
   json(`api/shifts/${id}/report`, report);
   write(`data/shifts/${id}/report.md`, reportMarkdown(report));
+  // The trace as the Proof page shows it; the raw file holds Tirion's briefs and stays on this machine.
+  json(`api/shifts/${id}/trace`, traceOf(ctx, id));
   json("api/backtest", NOT_RUN);
   json("api/forecast", NOT_RUN);
   return [...new Set(written)].sort((a, b) => a.localeCompare(b));

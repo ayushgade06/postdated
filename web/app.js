@@ -937,10 +937,112 @@ async function renderBomb(route) {
   );
 }
 
+/** `1.2 s`, `3 min 4 s`, or a dash. */
+export function durationText(ms) {
+  if (ms === null || ms === undefined) return "–";
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+}
+
+/** The line under the trace: were the spans also sent to Future AGI? */
+export function futureAgiText(on) {
+  if (on === true) return "These traces were also sent to Future AGI (FI_API_KEY and FI_SECRET_KEY were set).";
+  if (on === false) return "These traces were not sent to Future AGI: FI_API_KEY and FI_SECRET_KEY were not set.";
+  return "This shift did not record whether its traces were sent to Future AGI.";
+}
+
+function copyButton(command) {
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "copy",
+      onclick: async (e) => {
+        try {
+          await navigator.clipboard.writeText(command);
+          e.target.textContent = "Copied";
+        } catch {
+          e.target.textContent = "Select and copy";
+        }
+      },
+    },
+    "Copy",
+  );
+}
+
+function proofTable(title, answer, notYet) {
+  if (!answer || answer.status === "not_run" || !answer.items?.length) return section(title, h("p", {}, notYet));
+  return section(
+    title,
+    plainTable(
+      ["Check", "Result", "Command"],
+      answer.items.map((i) => [
+        i.label ?? "",
+        i.result ?? "",
+        h("span", {}, h("code", {}, i.command ?? ""), " ", copyButton(i.command ?? "")),
+      ]),
+    ),
+  );
+}
+
+async function renderProof() {
+  markNav("proof");
+  const [backtest, forecast] = await Promise.all([
+    api("api/backtest").catch(() => undefined),
+    api("api/forecast").catch(() => undefined),
+  ]);
+  const parts = [
+    h("h1", { class: "year-title" }, "Proof"),
+    proofTable("Backtest", backtest, "The backtest has not been run yet."),
+    proofTable("Sealed forecast", forecast, "The sealed forecast has not been run yet."),
+  ];
+  if (!app.shift) {
+    parts.push(section("Agent trace", h("p", {}, "No shift has run yet, so there is no trace.")));
+    return show(...parts);
+  }
+  let trace;
+  try {
+    trace = await api(`api/shifts/${app.shift.id}/trace`);
+  } catch (error) {
+    parts.push(section("Agent trace", errorLine(error)));
+    return show(...parts);
+  }
+  const raw =
+    app.mode === "recording" ? dataPath(`api/shifts/${app.shift.id}/trace`) : `api/shifts/${app.shift.id}/trace`;
+  parts.push(
+    section(
+      "Agent trace",
+      trace.steps.length
+        ? plainTable(
+            ["Time", "Agent", "Bomb or target", "Outcome", "Duration", "Tokens", "Cost"],
+            trace.steps.map((s) => [
+              clock(s.at),
+              s.agent,
+              s.subject,
+              s.outcome,
+              durationText(s.durationMs),
+              s.tokens === null ? "–" : count(s.tokens),
+              s.costUsd === null ? "–" : `$${s.costUsd.toFixed(4)}`,
+            ]),
+          )
+        : h("p", {}, "No agent step was traced in this shift."),
+      h(
+        "p",
+        {},
+        h("a", { href: raw }, "The trace as JSON"),
+        " (steps only: briefs, prompts and keys are never included).",
+      ),
+      h("p", { class: "byline" }, futureAgiText(trace.futureAgi)),
+    ),
+  );
+  show(...parts);
+}
+
 const PAGES = {
   map: renderMap,
   report: renderReport,
   bomb: renderBomb,
+  proof: renderProof,
   missing: async () => show(h("p", { class: "notice error" }, "There is no such page. Go back to the Year Map.")),
 };
 

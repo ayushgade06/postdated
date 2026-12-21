@@ -19,6 +19,7 @@ import {
   shiftDetail,
   shiftOf,
   tailStart,
+  traceOf,
 } from "./api.js";
 import { currentReport, reportMarkdown } from "./report.js";
 
@@ -120,6 +121,7 @@ export function apiAnswer(
   }
   if (a === "shifts" && id !== undefined && b === "bombs") return { body: bombsOf(ctx, id) };
   if (a === "bombs" && id !== undefined && b === undefined) return { body: bombDetail(ctx, id) };
+  if (a === "shifts" && id !== undefined && b === "trace") return { body: traceOf(ctx, id) };
   if (a === "shifts" && id !== undefined && b === "report") {
     const format = query.get("format") ?? "json";
     if (format !== "json" && format !== "md") {

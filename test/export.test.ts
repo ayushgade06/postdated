@@ -50,6 +50,7 @@ describe("export", () => {
       `data/shifts/${SHIFT}/report.md`,
       `data/bombs/${f.ids.merged}.json`,
       `data/bombs/${f.ids.falseAlarm}.json`,
+      `data/shifts/${SHIFT}/trace.json`,
       "data/backtest.json",
       "data/forecast.json",
     ];

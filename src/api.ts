@@ -5,6 +5,7 @@ import { secondBefore } from "./agents.js";
 import { addDays, parseDay, windowDays } from "./calendar.js";
 import type { Config } from "./config.js";
 import { type BombRow, FLAKY_REASON, type GateRow, type Ledger, type ShiftRow } from "./ledger.js";
+import { readTraceFile, summarizeTrace } from "./tracing.js";
 
 /** Ids in a URL: shifts, targets and bombs. */
 export const ID_PATTERN = /^[a-z0-9-]{1,40}$/;
@@ -596,6 +597,22 @@ export function allEvents(ledger: Ledger, shiftId: string): PageEvent[] {
 
 export function shiftDir(dataDir: string, shiftId: string): string {
   return join(dataDir, checkId(shiftId, "shift id"));
+}
+
+/** The Proof page's agent trace of a shift: the steps (never briefs or keys) and whether Future AGI got them. */
+export function traceOf(ctx: ApiContext, id: string) {
+  const shift = getShift(ctx.ledger, id);
+  const steps = summarizeTrace(readTraceFile(join(ctx.dataDir, shift.id, "trace.json")));
+  const sink = ctx.ledger.db
+    .prepare(
+      "SELECT json_extract(data_json, '$.futureAgi') AS on_ FROM events WHERE shift_id = ? AND kind = 'trace.sink' ORDER BY id DESC LIMIT 1",
+    )
+    .get(shift.id) as { on_: number | null } | undefined;
+  return {
+    shift: shift.id,
+    steps,
+    futureAgi: sink === undefined || sink.on_ === null ? null : sink.on_ === 1,
+  };
 }
 
 export const NOT_RUN = { status: "not_run", items: [] as unknown[] };

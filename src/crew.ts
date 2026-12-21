@@ -27,7 +27,7 @@ import { nextLocalTime, reportFiles, writeReport } from "./report.js";
 import { type Health, type LockServer, PortInUseError, type ServerApi } from "./server.js";
 import type { SonarClient } from "./sonar.js";
 import { localPath, type PrepareOutcome, type RunFn, record } from "./targets.js";
-import { jobSpan, tracedFileSink } from "./tracing.js";
+import { futureAgiOn, jobSpan, tracedFileSink } from "./tracing.js";
 
 /** The Detective and Tirion: present in a real crew, absent in most tests (then no bomb is handed on). */
 export interface FixingDeps {
@@ -685,6 +685,14 @@ export async function runShift(
     } as import("./bisector.js").CrewContext;
 
     trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
+    const futureAgi = deps.traceSink ? false : futureAgiOn();
+    ledger.addEvent({
+      shiftId,
+      level: "info",
+      kind: "trace.sink",
+      message: futureAgi ? "agent traces also go to Future AGI" : "agent traces stay on this machine",
+      data: { futureAgi },
+    });
     const fixing = deps.fixing;
     if (fixing) {
       const sink = trace;
