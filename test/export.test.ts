@@ -51,7 +51,6 @@ describe("export", () => {
       `data/bombs/${f.ids.merged}.json`,
       `data/bombs/${f.ids.falseAlarm}.json`,
       `data/shifts/${SHIFT}/trace.json`,
-      "data/backtest.json",
       "data/forecast.json",
     ];
     for (const file of expected) {
@@ -69,8 +68,9 @@ describe("export", () => {
     const events = JSON.parse(readFileSync(join(out, "data", "shifts", SHIFT, "events.json"), "utf8"));
     expect(events.some((e: { kind: string }) => e.kind === "shift.back")).toBe(true);
     expect(events.some((e: { kind: string }) => e.kind === "probe.start")).toBe(false);
-    expect(JSON.parse(readFileSync(join(out, "data", "backtest.json"), "utf8"))).toEqual({
-      status: "not_run",
+    expect(files).not.toContain("data/backtest.json");
+    expect(JSON.parse(readFileSync(join(out, "data", "forecast.json"), "utf8"))).toMatchObject({
+      status: "empty",
       items: [],
     });
     // Every link in the page is relative: nothing starts with "/" except the base that the export rewrote.

@@ -12,6 +12,7 @@ import {
   checkId,
   daysOf,
   eventsAfter,
+  forecastOf,
   HttpError,
   ID_PATTERN,
   listShifts,
@@ -113,7 +114,7 @@ export function apiAnswer(
   const [, a, id, b, ...rest] = parts;
   if (rest.length > 0) return undefined;
   if (a === "backtest" && id === undefined) return { body: NOT_RUN };
-  if (a === "forecast" && id === undefined) return { body: NOT_RUN };
+  if (a === "forecast" && id === undefined) return { body: forecastOf(ctx.ledger) };
   if (a === "shifts" && id === undefined) return { body: listShifts(ctx.ledger) };
   if (a === "shifts" && id !== undefined && b === undefined) return { body: shiftDetail(ctx, id) };
   if (a === "shifts" && id !== undefined && b === "days") {

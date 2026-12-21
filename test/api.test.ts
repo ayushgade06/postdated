@@ -3,14 +3,19 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  checkCommand,
   checkDate,
   checkEventId,
   classifyFailingDay,
   dayEventTarget,
   daysQueryPlan,
   eventsAfter,
+  forecastOf,
+  groupSweepSteps,
   HttpError,
+  isPlantedSample,
   pageEvent,
+  plugTest,
   shiftWindow,
   worstState,
 } from "../src/api.js";
@@ -225,10 +230,57 @@ describe("the read-only API", () => {
     expect((await get(`/api/shifts/${SHIFT}/trace`)).body).toEqual({ shift: SHIFT, steps: [], futureAgi: null });
   });
 
-  it("says backtest and forecast have not run", async () => {
-    const { get } = await serve();
+  it("keeps the backtest route not run, and forecasts no planted sample", async () => {
+    const { get, f } = await serve();
     expect((await get("/api/backtest")).body).toEqual({ status: "not_run", items: [] });
-    expect((await get("/api/forecast")).body).toEqual({ status: "not_run", items: [] });
+    const forecast = (await get("/api/forecast")).body;
+    expect(forecast).toMatchObject({ status: "empty", items: [] });
+    expect(forecast.planted.map((p: { bomb: string }) => p.bomb).sort()).toEqual(
+      [f.ids.merged, f.ids.renew, f.ids.parked].sort(),
+    );
+  });
+
+  it("puts the plug test in the shift detail", async () => {
+    const { get } = await serve();
+    const detail = (await get(`/api/shifts/${SHIFT}`)).body;
+    expect(detail.plug).toEqual({
+      restarts: 1,
+      afterStop: 0,
+      interrupted: 1,
+      repeated: 0,
+      kept: 9,
+      quiet: null,
+      heartbeatGaps: 0,
+    });
+  });
+
+  it("shows a day that fails only on a dismissed false alarm as its own state, in the API and the report", async () => {
+    const { get, f } = await serve();
+    f.ledger.addEvent({
+      shiftId: SHIFT,
+      level: "info",
+      kind: "day",
+      targetId: "gym",
+      message: "gym fail on 2027-01-25",
+      data: {
+        targetId: "gym",
+        day: "2027-01-25",
+        state: "fail",
+        kept: false,
+        failing: ["a file written just now is fresh"],
+      },
+    });
+    const gym = (await get(`/api/shifts/${SHIFT}/days?target=gym`)).body as { date: string; state: string }[];
+    expect(gym.find((d) => d.date === "2027-01-25")).toMatchObject({
+      state: "false_alarm",
+      failedTests: 1,
+      bombIds: [f.ids.falseAlarm],
+    });
+    const all = (await get(`/api/shifts/${SHIFT}/days`)).body as typeof gym;
+    expect(all.find((d) => d.date === "2027-01-25")?.state).toBe("false_alarm");
+    const report = (await get(`/api/shifts/${SHIFT}/report`)).body;
+    expect(report.facts.days).toMatchObject({ failing: 4, falseAlarm: 1 });
+    expect(report.facts.weather.months[0]).toMatchObject({ month: "2027-01", firstBreak: null, falseAlarm: true });
   });
 
   it("answers 400 naming the parameter, 404 for unknown ids and routes, 405 for any writing method", async () => {
@@ -376,7 +428,12 @@ describe("api helpers", () => {
       bombIds: ["b-merged"],
       flaky: false,
     });
-    expect(classifyFailingDay("2027-01-02", ["a", "b"], [bomb("merged", ["a"])], "s").state).toBe("failed");
+    expect(classifyFailingDay("2027-01-02", ["a", "b"], [bomb("merged", ["a"])], "s")).toEqual({
+      state: "failed",
+      bombIds: ["b-merged"],
+      flaky: false,
+      fixedTests: 1,
+    });
     expect(
       classifyFailingDay("2027-01-02", ["a"], [bomb("merged", ["a"], { end_utc: "2027-01-02T00:00:00Z" })], "s").state,
     ).toBe("failed");
@@ -384,6 +441,153 @@ describe("api helpers", () => {
     const flaky = bomb("dismissed", ["f"], { dismiss_reason: FLAKY_REASON });
     expect(classifyFailingDay("2027-01-02", ["f"], [flaky], "s")).toEqual({ state: "void", bombIds: [], flaky: true });
     expect(classifyFailingDay("2027-01-02", ["f"], [flaky], "other").state).toBe("failed");
+    expect(worstState(["passed", "false_alarm", "void"])).toBe("false_alarm");
+    expect(worstState(["fixed", "false_alarm"])).toBe("fixed");
+    const alarm = bomb("dismissed", ["x"], { id: "b-alarm", dismiss_reason: "the instant moved" });
+    expect(classifyFailingDay("2027-02-02", ["x"], [alarm], "s")).toEqual({
+      state: "false_alarm",
+      bombIds: ["b-alarm"],
+      flaky: false,
+    });
+    // A false alarm and a flaky test: still a false alarm; with a live failure too: failed.
+    expect(classifyFailingDay("2027-02-02", ["x", "f"], [alarm, flaky], "s").state).toBe("false_alarm");
+    expect(classifyFailingDay("2027-02-02", ["x", "z"], [alarm], "s").state).toBe("failed");
+    // A live bomb holding the test wins over the dismissed one.
+    expect(classifyFailingDay("2027-02-02", ["x"], [alarm, bomb("merged", ["x"])], "s")).toEqual({
+      state: "fixed",
+      bombIds: ["b-merged"],
+      flaky: false,
+    });
+  });
+
+  it("counts the plug test from the events: restarts after a stop or a crash, gaps, kept days", () => {
+    const f = fixtureLedger();
+    try {
+      const ev = (kind: string, at: string, data?: unknown) =>
+        f.ledger.addEvent({ shiftId: SHIFT, at, level: "info", kind, message: kind, ...(data ? { data } : {}) });
+      ev("heartbeat", "2026-12-28T04:00:00.000Z");
+      ev("heartbeat", "2026-12-28T04:05:00.000Z");
+      ev("heartbeat", "2026-12-28T04:30:00.000Z");
+      ev("shift.stop", "2026-12-28T04:31:00.000Z");
+      ev("shift.resume", "2026-12-28T05:00:00.000Z", { restarts: 2 });
+      ev("shift.back", "2026-12-28T05:00:01.000Z", { kept: 12 });
+      f.ledger.addEvent({ shiftId: SHIFT, level: "info", kind: "shift.back", message: "x", data: "broken" });
+      ev("heartbeat", "2026-12-28T06:00:00.000Z");
+      const p = plugTest(f.ledger, SHIFT);
+      expect(p).toMatchObject({ restarts: 2, afterStop: 1, kept: 12, heartbeatGaps: 1, repeated: 0 });
+      expect(p.quiet).toEqual({ hours: 0.08, startAt: "2026-12-28T04:00:00.000Z", endAt: "2026-12-28T04:05:00.000Z" });
+    } finally {
+      f.ledger.close();
+      rmSync(f.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("forecasts confirmed bombs of real projects with a command to check them", () => {
+    expect(isPlantedSample("local:samples/gym-pass")).toBe(true);
+    expect(isPlantedSample("local:sample")).toBe(true);
+    expect(isPlantedSample("https://github.com/a/b.git")).toBe(false);
+    expect(isPlantedSample(null)).toBe(false);
+    expect(checkCommand(["src/a.test.ts"], [])).toBe("npx vitest run src/a.test.ts");
+    expect(checkCommand([], ["src/a.test.ts > suite > t"])).toBe("npx vitest run");
+    expect(checkCommand(["test/a.test.js"], ["t"])).toBe("node --test test/a.test.js");
+    expect(checkCommand([], ["t"])).toBe("npm test");
+    expect(checkCommand(["src/[id]/a.test.ts"], [])).toBe("npx vitest run 'src/[id]/a.test.ts'");
+    const f = fixtureLedger();
+    try {
+      f.ledger.upsertTarget({
+        id: "room",
+        origin: "https://github.com/u/room.git",
+        commit_sha: "1b0fd5551a00",
+        licence: "MIT",
+        image_id: null,
+        suite_ms: 1,
+        time_zone: "UTC",
+        runner: "docker",
+        mirror_repo: null,
+        sonar_key: null,
+        excluded_tests_json: "[]",
+      });
+      f.ledger.recordProbe(
+        {
+          id: "room-p",
+          probe_key: "room|tree|2027-05-01T00:00:00Z|UTC||0",
+          shift_id: SHIFT,
+          target_id: "room",
+          tree_sha: "tree",
+          at_utc: "2027-05-01T00:00:00Z",
+          purpose: "sweep",
+          scope: "",
+          repetition: 0,
+          status: "fail",
+          tests: 1,
+          failed: 1,
+          duration_ms: 10,
+          clock_seen: null,
+          container_id: null,
+          started_at: "x",
+          finished_at: "x",
+        },
+        [{ testId: "src/due.test.ts > due > is late", message: "m", file: "src/due.test.ts" }],
+      );
+      const save = (breakUtc: string, status: "confirmed" | "suspected") =>
+        f.ledger.saveBomb({
+          shiftId: SHIFT,
+          targetId: "room",
+          breakUtc,
+          status,
+          tests: ["src/due.test.ts > due > is late"],
+          at: "x",
+        }).bomb.id;
+      const real = save("2027-05-01T00:00:00Z", "confirmed");
+      save("2027-06-01T00:00:00Z", "suspected");
+      const out = forecastOf(f.ledger);
+      expect(out.status).toBe("ready");
+      expect(out.items).toEqual([
+        {
+          bomb: real,
+          target: "room",
+          commit: "1b0fd5551a00",
+          breakUtc: "2027-05-01T00:00:00Z",
+          failingTests: 1,
+          command: "git checkout 1b0fd5551a00 && npx vitest run src/due.test.ts",
+        },
+      ]);
+      expect(out.planted.every((p) => p.target === "gym")).toBe(true);
+    } finally {
+      f.ledger.close();
+      rmSync(f.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("folds sweep probes into one row per target with their real time", () => {
+    const f = fixtureLedger();
+    try {
+      const step = (agent: string, subject: string, durationMs: number | null) => ({
+        at: "2026-12-28T01:00:00.000Z",
+        agent,
+        subject,
+        outcome: "done",
+        durationMs,
+        tokens: null,
+        costUsd: null,
+      });
+      // The fixture's gym days were decided by probes of 1000 ms each.
+      const steps = [
+        step("crew job: sweep probe", "gym 2026-12-28", 0),
+        step("crew job: sweep probe", "gym 2027-01-01", 0),
+        step("crew job: sweep probe", "beacon 2030-01-01", 7),
+        step("Detective", "gym b1", 900),
+      ];
+      const out = groupSweepSteps(f.ledger, SHIFT, steps);
+      expect(out.map((s) => [s.agent, s.subject, s.outcome, s.durationMs])).toEqual([
+        ["crew job: sweep probes", "gym", "2 probes", 2000],
+        ["crew job: sweep probes", "beacon", "1 probe", 7],
+        ["Detective", "gym b1", "done", 900],
+      ]);
+    } finally {
+      f.ledger.close();
+      rmSync(f.dir, { recursive: true, force: true });
+    }
   });
 
   it("finds the target of old day events from the probe key or the line", () => {

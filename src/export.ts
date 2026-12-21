@@ -6,7 +6,7 @@ import {
   bombDetail,
   bombsOf,
   daysOf,
-  NOT_RUN,
+  forecastOf,
   shiftDetail,
   shiftSummary,
   shiftWindow,
@@ -99,7 +99,6 @@ export function exportSite(o: ExportOptions): string[] {
   write(`data/shifts/${id}/report.md`, reportMarkdown(report));
   // The trace as the Proof page shows it; the raw file holds Tirion's briefs and stays on this machine.
   json(`api/shifts/${id}/trace`, traceOf(ctx, id));
-  json("api/backtest", NOT_RUN);
-  json("api/forecast", NOT_RUN);
+  json("api/forecast", forecastOf(o.ledger));
   return [...new Set(written)].sort((a, b) => a.localeCompare(b));
 }
