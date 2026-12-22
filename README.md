@@ -2,6 +2,8 @@
 
 **An overnight agent crew that runs your test suite on every day of next year, finds the exact second it breaks, and fixes it before that day comes.**
 
+**[See the recorded night in your browser](https://ayushgade06.github.io/postdated/)**: the Year Map, the morning report, the proof page and every bomb. It is a recording of 22 December 2026, not a live run.
+
 ![The Year Map at the end of the official night: 2,220 days decided, 10 bombs confirmed, 6 merged, 4 left for a person](docs/yearmap.png)
 
 <sub>The live page at 22:16 IST on 22 December. One square is one day over all three projects; a day stays red while a bomb left for a person still breaks it. `?` marks a flaky day.</sub>
@@ -39,7 +41,7 @@ The three real bombs, all found, fixed and merged by the crew alone:
 - **One merge did not fix the bug.** [gym-pass #6](https://github.com/ayushgade06/pd-gym-pass-2/pull/6) (planted): the Detective said the bug is in product code. Try 1 changed that code and SonarQube turned it down for missing coverage. Try 2 only pinned the test to a fixed date. Every gate passed, the crew merged it, and the bug is still in `src/classes.js`. The crew's rule trusted fixes that touch only tests. Since [pull request #14](https://github.com/ayushgade06/postdated/pull/14) it leaves such a fix for a person.
 - **The morning report has two slips.** It lists that merge under "Fixed overnight", and its headline says "login tests" where the 16 tests are contribution and tapestry route tests. The report is published as the crew wrote it.
 - **One test was left out after the restart.** When harmonic-beacon was prepared again, a telemetry test failed one of three control runs at the current time, so the crew excluded it from then on.
-- **The report came before the end.** It was due at 20:52, so it says 1,939 days decided. The last day was decided at about 21:46.
+- **The report came before the end.** It was due at 20:52, so it says 1,939 days decided. The last day was decided at about 21:46. The [recorded page](https://ayushgade06.github.io/postdated/report/) works its numbers out again from the finished ledger, so it says 2,220; [`report.md`](runs/s-20261222-065212/report.md) is what the crew wrote at 20:52.
 - **An earlier night came first.** `s-20261221-095335` (21 December) decided 1,934 of 2,220 days and merged 2 fixes, while its log claimed 3. We fixed what it showed us and ran again on fresh mirrors: [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md).
 
 The plug test was done by a script that Claude Code started at our request: it closed the crew's window, waited a minute and ran the same command again. Nothing else was touched during the shift.
@@ -56,15 +58,15 @@ The plug test was done by a script that Claude Code started at our request: it c
 
 ## Where to find everything
 
-| What                   | Where                                                                                                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public repository      | this one, Apache-2.0                                                                                                                                                                                 |
-| SonarQube quality gate | [sonarcloud.io: ayushgade06_postdated](https://sonarcloud.io/project/overview?id=ayushgade06_postdated) (checked on every pull request)                                                              |
-| Agents on Omega        | [`src/queue.ts`](src/queue.ts), [`src/crew.ts`](src/crew.ts), [`src/nightly.ts`](src/nightly.ts), [`src/agents.ts`](src/agents.ts), [`src/fixer.ts`](src/fixer.ts), [`src/report.ts`](src/report.ts) |
-| Six-hour log           | [`runs/s-20261222-065212/night-shift.log`](runs/s-20261222-065212/night-shift.log) (readable) and [`log.jsonl`](runs/s-20261222-065212/log.jsonl) (every event)                                      |
-| Plug test              | the **Proof** page, and "Pull the plug yourself" below                                                                                                                                               |
-| Morning report         | **The Postdate** page, and [`runs/s-20261222-065212/report.md`](runs/s-20261222-065212/report.md). Written by the crew itself at 20:52 IST, the time we set for this run                             |
-| Build evidence         | [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md): every Tirion session and every SonarQube finding                                                                                                           |
+| What                   | Where                                                                                                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public repository      | this one, Apache-2.0                                                                                                                                                                                                        |
+| SonarQube quality gate | [sonarcloud.io: ayushgade06_postdated](https://sonarcloud.io/project/overview?id=ayushgade06_postdated) (checked on every pull request)                                                                                     |
+| Agents on Omega        | [`src/queue.ts`](src/queue.ts), [`src/crew.ts`](src/crew.ts), [`src/nightly.ts`](src/nightly.ts), [`src/agents.ts`](src/agents.ts), [`src/fixer.ts`](src/fixer.ts), [`src/report.ts`](src/report.ts)                        |
+| Six-hour log           | [`runs/s-20261222-065212/night-shift.log`](runs/s-20261222-065212/night-shift.log) (readable) and [`log.jsonl`](runs/s-20261222-065212/log.jsonl) (every event)                                                             |
+| Plug test              | the [**Proof** page](https://ayushgade06.github.io/postdated/proof/), and "Pull the plug yourself" below                                                                                                                    |
+| Morning report         | [**The Postdate** page](https://ayushgade06.github.io/postdated/report/), and [`runs/s-20261222-065212/report.md`](runs/s-20261222-065212/report.md). Written by the crew itself at 20:52 IST, the time we set for this run |
+| Build evidence         | [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md): every Tirion session and every SonarQube finding                                                                                                                                  |
 
 ## How it works
 
