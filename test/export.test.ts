@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main, realCommandDeps } from "../src/cli.js";
 import { dataFile, exportSite, recordingPage } from "../src/export.js";
-import { type Fixture, fixtureConfig, fixtureLedger, SHIFT } from "./ledger-fixture.js";
+import { type Fixture, fixtureConfig, fixtureLedger, forgeOldMerge, SHIFT } from "./ledger-fixture.js";
 
 const fixtures: Fixture[] = [];
 afterEach(() => {
@@ -75,6 +75,24 @@ describe("export", () => {
     });
     // Every link in the page is relative: nothing starts with "/" except the base that the export rewrote.
     expect(root).not.toMatch(/(href|src)="\/(?!\/)/);
+  });
+
+  it("records a false merge as left for a person, in the report and the bombs", () => {
+    const f = fixtureLedger();
+    fixtures.push(f);
+    forgeOldMerge(f);
+    const out = join(f.dir, "site");
+    exportSite({ ledger: f.ledger, config: fixtureConfig(), dataDir: f.dataDir, out, now: () => 0 });
+    const read = (rel: string) => readFileSync(join(out, "data", "shifts", SHIFT, rel), "utf8");
+    const bombs = JSON.parse(read("bombs.json"));
+    expect(bombs.find((b: { id: string }) => b.id === f.ids.merged).status).toBe("needs_human");
+    const md = read("report.md");
+    expect(md).toContain("Nothing was merged tonight.");
+    expect(md).toContain(
+      `The crew's log line at 06:00:00 UTC on 28 December 2026 that ${f.ids.merged} was merged is wrong`,
+    );
+    const shift = JSON.parse(readFileSync(join(out, "data", "shifts", `${SHIFT}.json`), "utf8"));
+    expect(shift.bombs.merged).toBeUndefined();
   });
 
   it("names the files the page asks for and rewrites the base for depth", () => {
