@@ -19,7 +19,16 @@ import {
   type Tokens,
   tokensOf,
 } from "./agents.js";
-import { gateProbeCount, needsReader, probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
+import {
+  gateProbeCount,
+  isPlantedSample,
+  needsReader,
+  probeCount,
+  restartTimes,
+  shiftBombs,
+  shiftDays,
+  shiftWindow,
+} from "./api.js";
 import type { Config } from "./config.js";
 import { type AttemptRow, confirmedAndDismissed, FLAKY_REASON, type Ledger } from "./ledger.js";
 import { count, plural } from "./nightlog.js";
@@ -49,6 +58,8 @@ const MONTHS = [
 export interface MergedFact {
   bombId: string;
   target: string;
+  /** The bomb sits in our own planted sample, not in a real project. */
+  planted: boolean;
   breakUtc: string;
   tests: string[];
   cause: string | null;
@@ -59,6 +70,7 @@ export interface MergedFact {
 export interface NeedsYouFact {
   bombId: string;
   target: string;
+  planted: boolean;
   breakUtc: string;
   status: string;
   nextStep: string;
@@ -103,16 +115,23 @@ export interface ReportFacts {
   restartTimes: string[];
   repeated: number;
   bombs: Record<string, number>;
+  /** Of the confirmed bombs, the ones on planted samples. */
+  plantedBombs: number;
   tries: number;
   merged: MergedFact[];
   /** Bombs that still go off: confirmed or further along, not merged, not dismissed. */
-  open: { bombId: string; target: string; breakUtc: string; tests: number }[];
+  open: { bombId: string; target: string; planted: boolean; breakUtc: string; tests: number }[];
   needsYou: NeedsYouFact[];
   /** Unfinished bombs of a shift that is still running: the crew's, not the reader's. */
-  inProgress: { bombId: string; target: string; breakUtc: string }[];
+  inProgress: { bombId: string; target: string; planted: boolean; breakUtc: string }[];
   corrections: string[];
   weather: { year: number; months: WeatherMonth[] };
   modelSpendUsd: number;
+}
+
+/** The target of a bomb, with a planted sample labelled wherever the report names it. */
+export function targetText(x: { target: string; planted?: boolean }): string {
+  return x.planted ? `${x.target} (planted sample)` : x.target;
 }
 
 /** `14 March 2027`. */
@@ -287,6 +306,8 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   const stats = ledger.shiftStats(shiftId);
   const bombs = shiftBombs(ledger, shift);
   const corrections: string[] = [];
+  const isPlanted = (target: string) => isPlantedSample(ledger.getTarget(target)?.origin);
+  const named = (target: string) => targetText({ target, planted: isPlanted(target) });
 
   const total = w.days * w.targets.length;
   const neverDecided = Math.max(0, total - stats.decided - stats.void);
@@ -308,13 +329,13 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       for (const t of ledger.testsOfBomb(b.id)) tests.add(t);
     } else {
       const why = withoutStop(b.dismiss_reason ?? "no reason recorded");
-      corrections.push(`False alarm on ${b.target_id} at ${b.break_utc} dismissed: ${why}.`);
+      corrections.push(`False alarm on ${named(b.target_id)} at ${b.break_utc} dismissed: ${why}.`);
     }
   }
   for (const [target, tests] of flaky) {
     const why = tests.size === 1 ? `it ${FLAKY_REASON}` : "they pass on re-run";
     corrections.push(
-      `Flaky on ${target}: ${plural(tests.size, "test")} dismissed because ${why}: ${[...tests].join("; ")}.`,
+      `Flaky on ${named(target)}: ${plural(tests.size, "test")} dismissed because ${why}: ${[...tests].join("; ")}.`,
     );
   }
   let tries = 0;
@@ -363,6 +384,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       return {
         bombId: b.id,
         target: b.target_id,
+        planted: isPlanted(b.target_id),
         breakUtc: b.break_utc,
         tests: ledger.testsOfBomb(b.id),
         cause: b.root_cause,
@@ -379,6 +401,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       return {
         bombId: b.id,
         target: b.target_id,
+        planted: isPlanted(b.target_id),
         breakUtc: b.break_utc,
         status: b.status,
         nextStep: nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken),
@@ -389,10 +412,11 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   const openBombs = bombs.filter((b) => !["merged", "dismissed", "suspected"].includes(b.status));
   const inProgress = openBombs
     .filter((b) => !needsReader(b.status, running))
-    .map((b) => ({ bombId: b.id, target: b.target_id, breakUtc: b.break_utc }));
+    .map((b) => ({ bombId: b.id, target: b.target_id, planted: isPlanted(b.target_id), breakUtc: b.break_utc }));
   const open = openBombs.map((b) => ({
     bombId: b.id,
     target: b.target_id,
+    planted: isPlanted(b.target_id),
     breakUtc: b.break_utc,
     tests: ledger.testsOfBomb(b.id).length,
   }));
@@ -438,6 +462,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     restartTimes: restarts,
     repeated: stats.repeated,
     bombs: byStatus,
+    plantedBombs: [...merged, ...open].filter((b) => b.planted).length,
     tries,
     merged,
     open,
@@ -546,9 +571,12 @@ function firstSentence(text: string): string {
   return (cut >= 0 ? text.slice(0, cut + 1) : text).trim();
 }
 
-/** The worst merged failure: most tests, then the earliest. */
+/** The worst merged failure: a real project before a planted sample, most tests, then the earliest. */
 export function worstMerged(facts: ReportFacts): MergedFact | undefined {
-  return [...facts.merged].sort((a, b) => b.tests.length - a.tests.length || a.breakUtc.localeCompare(b.breakUtc))[0];
+  return [...facts.merged].sort(
+    (a, b) =>
+      Number(a.planted) - Number(b.planted) || b.tests.length - a.tests.length || a.breakUtc.localeCompare(b.breakUtc),
+  )[0];
 }
 
 /** Headline and lead from the facts alone, in the same tone. */
@@ -564,21 +592,22 @@ export function templateText(facts: ReportFacts): { headline: string; lead: stri
           ? pullText(worst.pullRequest)
           : undefined;
     const fix = pr ? ` The fix was merged in ${pr}.` : " The fix was merged.";
-    const head = `At ${instantText(worst.breakUtc)}, ${tests} of ${worst.target} would have started to fail.`;
+    const head = `At ${instantText(worst.breakUtc)}, ${tests} of ${targetText(worst)} would have started to fail.`;
     return {
-      headline: `${worst.target} would have failed on ${dayText(worst.breakUtc)}. Fixed overnight.`,
+      headline: `${targetText(worst)} would have failed on ${dayText(worst.breakUtc)}. Fixed overnight.`,
       lead: capWords(`${head}${fix}${cause}`, LEAD_WORDS),
     };
   }
   if (facts.open.length > 0) {
-    const first = [...facts.open].sort((a, b) =>
-      a.breakUtc.localeCompare(b.breakUtc),
+    const first = [...facts.open].sort(
+      (a, b) => Number(a.planted) - Number(b.planted) || a.breakUtc.localeCompare(b.breakUtc),
     )[0] as ReportFacts["open"][number];
+    const which = !first.planted && facts.open.some((b) => b.planted) ? "The first in a real project" : "The first";
     const n = facts.open.length;
     return {
       headline: `${n} time ${n === 1 ? "bomb" : "bombs"} found. None fixed yet.`,
       lead: capWords(
-        `The first goes off at ${instantText(first.breakUtc)} on ${first.target}. ${
+        `${which} goes off at ${instantText(first.breakUtc)} on ${targetText(first)}. ${
           facts.inProgress.length > 0 ? "The crew is still working." : "Needs you says what to do about each."
         }`,
         LEAD_WORDS,
@@ -614,6 +643,7 @@ export const EDITOR_INSTRUCTIONS = [
   `- headline: ${HEADLINE_WORDS} words or fewer, counting every word, number and URL. Aim for 8. The worst failure that will now not happen. If nothing was fixed, the most important fact of the night.`,
   `- lead: ${LEAD_WORDS} words or fewer, counting every word. Aim for 45. What would have failed, when to the second (UTC), why, and how it was fixed.`,
   "A headline or lead over its limit is thrown away, so count before you answer.",
+  "A bomb with `planted: true` sits in our own sample project, put there on purpose. Name a real project's bomb (`planted: false`) before a planted one. Never present a planted bomb as a real project's: when you name one, say it is planted.",
   "Tone: dry and exact, with a straight face. No jokes, no exclamation marks, no adjectives of praise.",
   "Every number you write must appear in the facts. Do not compute new numbers, do not round, do not add totals.",
 ].join("\n");
@@ -827,7 +857,8 @@ export function reportMarkdown(r: Report): string {
   if (f.merged.length === 0) lines.push("Nothing was merged tonight.", "");
   else {
     lines.push("| Target | Break instant | Pull request |", "| --- | --- | --- |");
-    for (const m of f.merged) lines.push(`| ${m.target} | ${m.breakUtc} | ${pullLink(m.pullRequest, m.pullNumber)} |`);
+    for (const m of f.merged)
+      lines.push(`| ${targetText(m)} | ${m.breakUtc} | ${pullLink(m.pullRequest, m.pullNumber)} |`);
     lines.push("");
   }
   lines.push("## Needs you", "");
@@ -835,14 +866,14 @@ export function reportMarkdown(r: Report): string {
   else {
     for (const n of f.needsYou) {
       const link = n.pullRequest ? ` (${pullLink(n.pullRequest, n.pullNumber)})` : "";
-      lines.push(`- **${n.bombId}** · ${n.target} · \`${n.breakUtc}\`: ${linkPulls(n.nextStep)}${link}`);
+      lines.push(`- **${n.bombId}** · ${targetText(n)} · \`${n.breakUtc}\`: ${linkPulls(n.nextStep)}${link}`);
     }
     lines.push("");
   }
   // Absent from a report saved before unfinished bombs were listed.
   if (f.inProgress?.length) {
     lines.push("Still being worked on by the crew, nothing to do yet:", "");
-    for (const b of f.inProgress) lines.push(`- **${b.bombId}** · ${b.target} · \`${b.breakUtc}\``);
+    for (const b of f.inProgress) lines.push(`- **${b.bombId}** · ${targetText(b)} · \`${b.breakUtc}\``);
     lines.push("");
   }
   lines.push("## Corrections", "");
@@ -869,13 +900,14 @@ function probesText(f: ReportFacts): string {
  */
 export function numbersLine(f: ReportFacts): string {
   const bombs = confirmedAndDismissed(f.bombs).confirmed;
+  const planted = f.plantedBombs ? ` (${count(f.plantedBombs)} on planted samples)` : "";
   const kept = f.days.kept ?? 0;
   const split = kept > 0 ? ` (${count(f.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
   const alarms = f.days.falseAlarm ? ` · ${plural(f.days.falseAlarm, "false-alarm day")}` : "";
   return (
     `${count(f.days.decided)} of ${plural(f.days.total, "day")} decided${split} · ` +
     `${probesText(f)}${alarms} · ` +
-    `${plural(bombs, "bomb")} · ${plural(f.tries, "try", "tries")} · ${plural(f.restarts, "restart")} · ` +
+    `${plural(bombs, "bomb")}${planted} · ${plural(f.tries, "try", "tries")} · ${plural(f.restarts, "restart")} · ` +
     `${count(f.repeated)} repeated probes`
   );
 }

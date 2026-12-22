@@ -146,7 +146,7 @@ describe("the read-only API", () => {
     expect(shiftBombNumbers(f.ledger, SHIFT)).toEqual({ confirmed: 3, dismissed: 2 });
     const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
     expect(web.tonightNumbers(detail, bombs).confirmed).toBe(3);
-    expect(numbersLine(reportFacts(f.ledger, SHIFT, "model"))).toContain(" · 3 bombs · ");
+    expect(numbersLine(reportFacts(f.ledger, SHIFT, "model"))).toContain(" · 3 bombs (3 on planted samples) · ");
   });
 
   it("counts Needs you by one rule: an unfinished bomb is the reader's only once the shift has ended", async () => {

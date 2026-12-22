@@ -217,6 +217,11 @@ function plural(n, one, many = `${one}s`) {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
 
+/** The target of a bomb in the paper, with a planted sample labelled, as the Markdown report does. */
+export function targetText(x) {
+  return x.planted ? `${x.target} (planted sample)` : x.target;
+}
+
 function probesText(facts) {
   const s = facts.probeSplit;
   if (!s) return `${plural(facts.probes, "probe")} finished`;
@@ -231,13 +236,14 @@ export function numbersText(facts) {
   const bombs = Object.entries(facts.bombs ?? {})
     .filter(([s]) => s !== "dismissed")
     .reduce((sum, [, n]) => sum + n, 0);
+  const planted = facts.plantedBombs ? ` (${count(facts.plantedBombs)} on planted samples)` : "";
   const kept = facts.days.kept ?? 0;
   const split = kept > 0 ? ` (${count(facts.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
   const alarms = facts.days.falseAlarm ? ` · ${plural(facts.days.falseAlarm, "false-alarm day")}` : "";
   return (
     `${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided${split} · ` +
     `${probesText(facts)}${alarms} · ` +
-    `${plural(bombs, "bomb")} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
+    `${plural(bombs, "bomb")}${planted} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
     `${count(facts.repeated)} repeated probes`
   );
 }
@@ -913,7 +919,7 @@ async function renderReport() {
     ? plainTable(
         ["Target", "Break instant", "Link"],
         f.merged.map((m) => [
-          m.target,
+          targetText(m),
           h("span", { class: "nowrap" }, m.breakUtc),
           m.pullRequest ? pullLink(m.pullRequest, m.pullNumber) : bombLink(m.bombId),
         ]),
@@ -931,7 +937,7 @@ async function renderReport() {
               "p",
               { class: "needs-head" },
               h("strong", {}, bombLink(n.bombId)),
-              ` · ${n.target} · `,
+              ` · ${targetText(n)} · `,
               h("span", { class: "nowrap" }, n.breakUtc),
             ),
             h("p", {}, linked(n.nextStep)),
@@ -951,7 +957,7 @@ async function renderReport() {
               "li",
               { class: "needs-item" },
               h("strong", {}, bombLink(b.bombId)),
-              ` · ${b.target} · `,
+              ` · ${targetText(b)} · `,
               h("span", { class: "nowrap" }, b.breakUtc),
             ),
           ),

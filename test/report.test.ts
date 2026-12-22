@@ -13,6 +13,7 @@ import {
   chooseText,
   currentNote,
   currentReport,
+  EDITOR_INSTRUCTIONS,
   factNumbers,
   gateSummary,
   instantText,
@@ -24,17 +25,20 @@ import {
   numbersLine,
   parseHourMinute,
   pullText,
+  type Report,
   type ReportFacts,
   reportFacts,
   reportMarkdown,
   runEditor,
   savedReport,
   shortGateReason,
+  targetText,
   templateText,
   unknownNumber,
   weatherLine,
   weatherMark,
   wordCount,
+  worstMerged,
   writeReport,
   writerNoteFor,
 } from "../src/report.js";
@@ -145,6 +149,7 @@ describe("reportFacts", () => {
       {
         bombId: f.ids.merged,
         target: "gym",
+        planted: true,
         breakUtc: MERGED,
         tests: [PASS_TEST],
         cause: "The test pass ends at a fixed instant.",
@@ -167,8 +172,8 @@ describe("reportFacts", () => {
     expect(c).toEqual([
       "740 of 750 target days were never decided.",
       "1 day stayed void, two probes void or timed out: gym 2027-05-05.",
-      "False alarm on gym at 2027-01-20T18:51:48Z dismissed: the instant moved: 18:51:48 then 19:02:13.",
-      "Flaky on gym: 1 test dismissed because it passes on re-run: flaky t.",
+      "False alarm on gym (planted sample) at 2027-01-20T18:51:48Z dismissed: the instant moved: 18:51:48 then 19:02:13.",
+      "Flaky on gym (planted sample): 1 test dismissed because it passes on re-run: flaky t.",
       `Try 1 for ${f.ids.renew} never reached the gate.`,
       `Try 1 for ${f.ids.merged} was rejected: G3 (still fails on 2027-03-14).`,
       `No model key was set; ${f.ids.parked} was parked.`,
@@ -242,7 +247,9 @@ describe("reportFacts", () => {
     const facts = reportFacts(f.ledger, "s-again", MODEL);
     expect(facts.merged.map((m) => m.bombId)).toEqual([f.ids.merged]);
     expect(facts.bombs).toEqual({ merged: 1 });
-    expect(templateText(facts).headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+    expect(templateText(facts).headline).toBe(
+      "gym (planted sample) would have failed on 14 March 2027. Fixed overnight.",
+    );
   });
 
   it("puts an unfinished bomb under Needs you once the shift has ended, with why, and with the crew before", () => {
@@ -262,7 +269,7 @@ describe("reportFacts", () => {
     expect(live.needsYou.map((x) => x.bombId)).toEqual([f.ids.parked]);
     expect(live.inProgress.map((x) => x.bombId)).toEqual([f.ids.renew]);
     expect(reportMarkdown(buildReport(live, skipped, "t"))).toContain(
-      `Still being worked on by the crew, nothing to do yet:\n\n- **${f.ids.renew}** · gym`,
+      `Still being worked on by the crew, nothing to do yet:\n\n- **${f.ids.renew}** · gym (planted sample) · `,
     );
     expect(templateText({ ...live, merged: [] }).lead).toContain("The crew is still working.");
     // A report saved before this fact existed still renders.
@@ -313,7 +320,7 @@ describe("reportFacts", () => {
     f.ledger.updateAttempt(`${f.ids.renew}-1`, { outcome: "failed", reason: "timed out in 5000ms.." });
     const c = reportFacts(f.ledger, SHIFT, MODEL).corrections;
     expect(c.filter((x) => x.startsWith("Flaky"))).toEqual([
-      "Flaky on gym: 2 tests dismissed because they pass on re-run: flaky t; flaky u.",
+      "Flaky on gym (planted sample): 2 tests dismissed because they pass on re-run: flaky t; flaky u.",
     ]);
     expect(c).toContain(`No fix came from try 1 for ${f.ids.renew}: timed out in 5000ms.`);
     expect(c.every((x) => /[^.]\.$/.test(x))).toBe(true);
@@ -329,6 +336,40 @@ describe("reportFacts", () => {
     const { probeSplit: _, ...old } = facts;
     expect(numbersLine(old as ReportFacts)).toContain(" · 11 probes finished · ");
     expect(web.numbersText(old)).toBe(numbersLine(old as ReportFacts));
+  });
+
+  it("labels planted bombs everywhere and names a real project's first", async () => {
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    expect([...facts.merged, ...facts.needsYou, ...facts.open].every((b) => b.planted)).toBe(true);
+    expect(facts.plantedBombs).toBe(3);
+    const md = reportMarkdown(buildReport(facts, { kind: "skipped", reason: "x" }, "t"));
+    expect(md).toContain("| gym (planted sample) | ");
+    expect(md).toContain(`- **${f.ids.renew}** · gym (planted sample) · `);
+    const web = await import(new URL("../web/app.js", import.meta.url).href);
+    for (const planted of [true, false]) {
+      expect(web.targetText({ target: "gym", planted })).toBe(targetText({ target: "gym", planted }));
+    }
+
+    // A real project's bomb with fewer tests and a later instant still comes first.
+    const planted = { ...(facts.merged[0] as ReportFacts["merged"][number]), tests: ["a", "b"] };
+    const real = { ...planted, target: "beacon", planted: false, tests: ["a"], breakUtc: "2027-08-05T00:00:00Z" };
+    expect(worstMerged({ ...facts, merged: [planted, real] })).toBe(real);
+    const open = { ...(facts.open[0] as ReportFacts["open"][number]) };
+    const realOpen = { ...open, target: "beacon", planted: false, breakUtc: "2027-08-05T00:00:00Z" };
+    expect(templateText({ ...facts, merged: [], open: [open, realOpen] }).lead).toContain(
+      "The first in a real project goes off at 00:00:00 UTC on 5 August 2027 on beacon.",
+    );
+    expect(templateText({ ...facts, merged: [], open: [open] }).lead).toMatch(
+      /^The first goes off .* on gym \(planted sample\)\./,
+    );
+
+    f.ledger.db.exec("UPDATE targets SET origin = 'https://github.com/a/b.git'");
+    const none = reportFacts(f.ledger, SHIFT, MODEL);
+    expect(none.merged[0]?.planted).toBe(false);
+    expect(numbersLine(none)).toContain(" · 3 bombs · ");
+    expect(web.numbersText(none)).toBe(numbersLine(none));
+    expect(EDITOR_INSTRUCTIONS).toContain("Never present a planted bomb as a real project's");
   });
 
   it("refuses an unknown shift", () => {
@@ -381,14 +422,14 @@ describe("the number check", () => {
     const f = fixture();
     const facts = reportFacts(f.ledger, SHIFT, MODEL);
     const t = templateText(facts);
-    expect(t.headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+    expect(t.headline).toBe("gym (planted sample) would have failed on 14 March 2027. Fixed overnight.");
     expect(t.lead).not.toContain("https://");
     const noNumber = { ...facts, merged: facts.merged.map((m) => ({ ...m, pullNumber: null })) };
     expect(templateText(noNumber).lead).toContain("merged in pull request #1.");
     const noPull = { ...facts, merged: facts.merged.map((m) => ({ ...m, pullNumber: null, pullRequest: null })) };
     expect(templateText(noPull).lead).toContain("The fix was merged.");
     expect(t.lead).toBe(
-      `At 09:30:00 UTC on 14 March 2027, 1 test of gym would have started to fail. The fix was merged in pull request #1. The test pass ends at a fixed instant.`,
+      `At 09:30:00 UTC on 14 March 2027, 1 test of gym (planted sample) would have started to fail. The fix was merged in pull request #1. The test pass ends at a fixed instant.`,
     );
     expect(wordCount(t.headline)).toBeLessThanOrEqual(12);
     expect(unknownNumber(`${t.headline} ${t.lead}`, factNumbers(facts))).toBeUndefined();
@@ -482,7 +523,7 @@ describe("the report files", () => {
     const order = [
       "# The Postdate",
       "Friday 1 January 2027",
-      "## gym would have failed",
+      "## gym (planted sample) would have failed",
       "## The weather",
       "## Fixed overnight",
       "## Needs you",
@@ -496,7 +537,7 @@ describe("the report files", () => {
     expect(md).toContain("| ☀ | ☀ | ☂ 1 | ☀ |");
     expect(md).toContain("☂ storm (first failing day)");
     expect(md).toContain(
-      "9 of 750 days decided · 11 probes finished (11 sweep and pinning, 0 time gate), 1 interrupted · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
+      "9 of 750 days decided · 11 probes finished (11 sweep and pinning, 0 time gate), 1 interrupted · 3 bombs (3 on planted samples) · 3 tries · 1 restart · 0 repeated probes",
     );
     expect(md).toContain(`[pull request #1](${PR_URL})`);
     expect(md).not.toMatch(/\| https:/);
@@ -507,6 +548,25 @@ describe("the report files", () => {
     expect(api.deliveredAt).toBe("2026-12-28T07:00:00.000Z");
     expect(api.writerNote).toBe("Written from the template because no model access.");
     expect(() => currentReport(f.ledger, f.dataDir, "s-other", MODEL, 0)).toThrow("No shift s-other");
+  });
+
+  it("loads a report saved before the newer facts existed and renders it", () => {
+    const f = fixture();
+    const written = buildReport(
+      reportFacts(f.ledger, SHIFT, MODEL),
+      { kind: "written", headline: "An old headline.", lead: "An old lead." },
+      "t",
+    );
+    const { inProgress: _i, probeSplit: _s, plantedBombs: _p, ...oldFacts } = written.facts;
+    const strip = <T extends { planted: boolean }>(rows: T[]) => rows.map(({ planted: _, ...rest }) => rest);
+    const facts = { ...oldFacts, merged: strip(oldFacts.merged), needsYou: strip(oldFacts.needsYou) };
+    writeFileSync(join(f.dataDir, SHIFT, "report.json"), JSON.stringify({ ...written, facts }));
+    const saved = savedReport(f.dataDir, SHIFT);
+    expect(saved?.headline).toBe("An old headline.");
+    expect(reportMarkdown(saved as Report)).toContain(" · 11 probes finished · 3 bombs · ");
+    const current = currentReport(f.ledger, f.dataDir, SHIFT, MODEL, 0);
+    expect(current.headline).toBe("An old headline.");
+    expect(current.facts.plantedBombs).toBe(3);
   });
 
   it("ignores a broken report file", () => {
@@ -710,7 +770,7 @@ describe("small helpers", () => {
       days: { ...facts.days, decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 2 },
     };
     expect(numbersLine(resumed)).toBe(
-      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes finished (20 sweep and pinning, 12 time gate), 2 interrupted · 2 false-alarm days · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
+      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes finished (20 sweep and pinning, 12 time gate), 2 interrupted · 2 false-alarm days · 3 bombs (3 on planted samples) · 3 tries · 1 restart · 0 repeated probes",
     );
   });
 
