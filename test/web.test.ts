@@ -141,13 +141,14 @@ describe("lines and numbers", () => {
       { status: "dismissed" },
       { status: "suspected" },
     ];
-    expect(web.tonightNumbers(shift, bombs)).toEqual({
+    expect(web.tonightNumbers({ ...shift, needsYou: 2 }, bombs)).toEqual({
       decided: 412,
       confirmed: 3,
       fixed: 1,
       falseAlarm: 0,
       needsYou: 2,
     });
+    expect(web.tonightNumbers(shift, bombs).needsYou).toBe(0);
     expect(web.tonightNumbers({ ...shift, bombsConfirmed: 7 }, bombs).confirmed).toBe(7);
     const days = [{ state: "false_alarm" }, { state: "failed" }, { state: "false_alarm" }];
     expect(web.tonightNumbers(shift, bombs, days).falseAlarm).toBe(2);
@@ -182,15 +183,16 @@ describe("the paper", () => {
       repeated: 0,
     };
     expect(web.numbersText(facts)).toBe(
-      "9 of 750 days decided · 11 probes run this shift · 2 bombs · 1 try · 1 restart · 0 repeated probes",
+      "9 of 750 days decided · 11 probes finished · 2 bombs · 1 try · 1 restart · 0 repeated probes",
     );
     const resumed = {
       ...facts,
       probes: 32,
+      probeSplit: { sweepAndPinning: 20, timeGate: 12, interrupted: 2 },
       days: { decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 1 },
     };
     expect(web.numbersText(resumed)).toBe(
-      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes run this shift · 1 false-alarm day · 2 bombs · 1 try · 1 restart · 0 repeated probes",
+      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes finished (20 sweep and pinning, 12 time gate), 2 interrupted · 1 false-alarm day · 2 bombs · 1 try · 1 restart · 0 repeated probes",
     );
   });
 
