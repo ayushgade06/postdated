@@ -193,6 +193,17 @@ export interface BombRow {
   updated_at: string;
 }
 
+/**
+ * The Detective put the bug in product code (`in_test` 0), but the try changes only tests: such a fix leaves the bug
+ * in the product. A bomb without a finding (`in_test` null) or a try not yet gated (`touches_product` null) is not.
+ */
+export function testOnlyFixOfProductBug(
+  bomb: Pick<BombRow, "in_test">,
+  attempt: Pick<AttemptRow, "touches_product"> | undefined,
+): boolean {
+  return bomb.in_test === 0 && attempt?.touches_product === 0;
+}
+
 export interface BombInput {
   shiftId: string;
   targetId: string;

@@ -97,7 +97,13 @@ function greenSonar(gh: ReturnType<typeof fakeGh>, gates: string[]): SonarClient
 
 function gateWorld(
   mode: Mode,
-  o: { tries?: number; dockerBuild?: number; dockerStderr?: string; afterTirion?: (worktree: string) => void } = {},
+  o: {
+    tries?: number;
+    dockerBuild?: number;
+    dockerStderr?: string;
+    afterTirion?: (worktree: string) => void;
+    finding?: Partial<typeof FINDING>;
+  } = {},
 ) {
   const tasks: string[] = [];
   let mirror = "";
@@ -147,7 +153,10 @@ function gateWorld(
       env: {},
       provider: functionModel({
         id: "anthropic:claude-sonnet-5-5",
-        respond: () => ({ content: JSON.stringify(FINDING), usage: { inputTokens: 1000, outputTokens: 100 } }),
+        respond: () => ({
+          content: JSON.stringify({ ...FINDING, ...o.finding }),
+          usage: { inputTokens: 1000, outputTokens: 100 },
+        }),
       }),
       now: () => Date.parse("2026-12-21T00:00:00Z"),
       randomId: () => `m${++n}`,
@@ -283,6 +292,26 @@ describe("the gatekeeper in the crew chain", () => {
       ]),
     );
     expect(g.bombsOnMain().issues.map((i) => i.primaryLocation.filePath)).toEqual(["test/pass.test.js"]);
+  }, 120_000);
+
+  it("leaves a test-only fix of a bug the Detective put in product code for a person: needs_human, no merge", async () => {
+    const g = gateWorld("test", { finding: { in_test: false, file: "src/pass.js" } });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
+    expect(g.w.ledger.getBomb(b)).toMatchObject({ status: "needs_human", in_test: 0 });
+    expect(g.w.ledger.attemptsOf(b)[0]?.touches_product).toBe(0);
+    expect(g.gh.calls.some((c) => c[1] === "merge")).toBe(false);
+    expect(g.gh.pulls[0]?.state).toBe("OPEN");
+    expect(g.gh.pulls[0]?.comments).toHaveLength(1);
+    expect(g.gh.pulls[0]?.comments[0]).toContain(
+      "The Detective found the wrong date logic in product code, but this fix changes only tests",
+    );
+    expect(logLines(g.w.nightLog(id))).toEqual(
+      expect.arrayContaining([
+        `gatekeeper   ${b}: the Detective found the bug in product code, but the fix changes only tests; left for a person https://github.com/${REPO}/pull/1`,
+      ]),
+    );
   }, 120_000);
 
   it("sends a rejected try back to the fixer with the reasons, then parks the bomb", async () => {
