@@ -17,7 +17,7 @@ import {
   viewPull,
 } from "./forge.js";
 import { GitLockError, isLockFailure, tryGit } from "./gitlock.js";
-import type { AttemptRow, BombRow, GateRow } from "./ledger.js";
+import { type AttemptRow, type BombRow, type GateRow, testOnlyFixOfProductBug } from "./ledger.js";
 import { plural } from "./nightlog.js";
 import type { ProbeRequest, ProbeResult } from "./probe.js";
 import type { CrewPayload } from "./queue.js";
@@ -436,7 +436,13 @@ export type MergeOutcome =
   | { kind: "needs_human"; url: string; reason: string }
   | { kind: "stopped"; url: string };
 
-/** G1 to G5 and G7 passed and no product code: merge. Product code, or no G7: `needs_human`, no merge. */
+/** The reason `mergeTry` gives when the Detective found the bug in product code but the try changes only tests. */
+export const TEST_ONLY_FIX = "the Detective found the bug in product code, but the fix changes only tests";
+
+/**
+ * G1 to G5 and G7 passed and no product code: merge. Product code, a test-only fix of a product-code bug, or no G7:
+ * `needs_human`, no merge.
+ */
 export async function mergeTry(s: ChainServices, bomb: BombRow, attempt: AttemptRow): Promise<MergeOutcome> {
   const target = targetOf(s, bomb);
   const repo = target.mirrorRepo as string;
@@ -445,10 +451,13 @@ export async function mergeTry(s: ChainServices, bomb: BombRow, attempt: Attempt
   const checks = checksOf(s, attempt.id);
   const passed = (id: GateCheck["id"]) => checks.find((c) => c.id === id)?.result === "pass";
   const timeGate = (["G1", "G2", "G3", "G4", "G5"] as const).every(passed);
-  const product = (s.ledger.attemptsOf(bomb.id).find((a) => a.id === attempt.id)?.touches_product ?? 1) !== 0;
+  const row = s.ledger.attemptsOf(bomb.id).find((a) => a.id === attempt.id);
+  const product = (row?.touches_product ?? 1) !== 0;
+  const testOnly = testOnlyFixOfProductBug(bomb, row);
   let reason: string | undefined;
   if (!timeGate) reason = "the time gate did not pass";
   else if (product) reason = "it changes product code";
+  else if (testOnly) reason = TEST_ONLY_FIX;
   else if (!passed("G7")) reason = "there is no passing SonarQube gate";
   // The table in the pull request was written before G7: bring it up to date first.
   await editPullBody(s.run, repo, pull.number, bodyOf(s, bomb, attempt));
@@ -461,7 +470,9 @@ export async function mergeTry(s: ChainServices, bomb: BombRow, attempt: Attempt
       `postdated-needs-human-${bomb.id}`,
       product
         ? "This fix changes product code, not only tests. Postdated never merges that by itself: a person must review this product-code change before it is merged."
-        : `Postdated did not merge this: ${reason}. A person must review it.`,
+        : reason === TEST_ONLY_FIX
+          ? "Postdated did not merge this. The Detective found the wrong date logic in product code, but this fix changes only tests, so the bug would stay in the product. A person must fix the product code."
+          : `Postdated did not merge this: ${reason}. A person must review it.`,
     );
     return { kind: "needs_human", url: pull.url, reason };
   }

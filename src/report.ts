@@ -31,7 +31,13 @@ import {
   shiftWindow,
 } from "./api.js";
 import type { Config } from "./config.js";
-import { type AttemptRow, confirmedAndDismissed, FLAKY_REASON, type Ledger } from "./ledger.js";
+import {
+  type AttemptRow,
+  confirmedAndDismissed,
+  FLAKY_REASON,
+  type Ledger,
+  testOnlyFixOfProductBug,
+} from "./ledger.js";
 import { count, plural } from "./nightlog.js";
 
 export const MASTHEAD_DATE = "Friday 1 January 2027";
@@ -218,16 +224,20 @@ function mergeLogAt(ledger: Ledger, shiftId: string, bombId: string): string | u
 }
 
 export function nextStepFor(
-  bomb: { id: string; status: string; dismiss_reason: string | null },
+  bomb: { id: string; status: string; dismiss_reason: string | null; in_test?: number | null },
   pullUrl: string | null,
   model: string,
   gateBroken?: string,
+  pullTry?: Pick<AttemptRow, "touches_product">,
 ): string {
   if (bomb.status !== "needs_human" && bomb.status !== "parked") {
     const why = gateBroken ? `: the time gate could not run, ${gateBroken}` : "";
     return `Still unfinished when the shift ended${why}. Run postdated ship --bomb ${bomb.id} to take it on.`;
   }
   if (bomb.status === "needs_human") {
+    if (pullUrl && testOnlyFixOfProductBug({ in_test: bomb.in_test ?? null }, pullTry)) {
+      return `Review ${pullText(pullUrl)} and fix the product code by hand: the fix changes only tests, but the bug is in product code.`;
+    }
     return pullUrl
       ? `Review ${pullText(pullUrl)} and merge or close it: the fix changes product code.`
       : "Read the last try on its bomb page and finish the fix by hand.";
@@ -427,7 +437,9 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     .filter((b) => needsReader(b.status, running))
     .map((b) => {
       const pull = ledger.pullOfBomb(b.id);
-      const last = ledger.attemptsOf(b.id).at(-1);
+      const attempts = ledger.attemptsOf(b.id);
+      const last = attempts.at(-1);
+      const pullTry = pull ? attempts.find((a) => a.id === pull.attempt_id) : undefined;
       return {
         bombId: b.id,
         target: b.target_id,
@@ -436,7 +448,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
         status: b.status,
         nextStep:
           falseMergeStep(ledger, b.id) ??
-          nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken),
+          nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken, pullTry),
         pullRequest: pull?.url ?? null,
         pullNumber: pull?.number ?? null,
       };
