@@ -258,15 +258,32 @@ export function summaryItems(facts) {
   return items;
 }
 
+/** Days answered by a run already in the ledger (`keptText` in src/report.ts). */
+export function keptText(kept) {
+  return kept > 0
+    ? ` (${count(kept)} of them answered by a test run already on record, for example from pinning down a bug or checking a fix)`
+    : "";
+}
+
+/** The sentence over the summary strip (`coverageLine` in src/report.ts). */
+export function coverageLine(facts) {
+  const n = facts.targets?.length ?? 0;
+  if (n === 0 || !facts.window || !facts.days) return undefined;
+  const projects = `${count(n)} ${n === 1 ? "project" : "projects"}`;
+  const until = longDate(facts.window.lastDay);
+  const done = facts.days.decided + facts.days.void;
+  if (done >= facts.days.total) return `The crew ran the tests of ${projects} on every day up to ${until}.`;
+  const each = n > 1 ? " (each project's days counted apart)" : "";
+  const sofar = facts.status === "running" ? " so far" : "";
+  return `The crew ran the tests of ${projects} on ${count(done)} of ${count(facts.days.total)} days up to ${until}${sofar}${each}.`;
+}
+
 /** The numbers table of the paper, the same rows as report.md (`numbersRows` in src/report.ts). */
 export function numbersRows(facts) {
-  const kept = facts.days.kept ?? 0;
-  const split =
-    kept > 0 ? ` (${count(facts.days.runTonight ?? 0)} tonight, ${count(kept)} kept from an earlier night)` : "";
   const s = facts.probeSplit;
   const checks = s && s.timeGate > 0 ? ` (${count(s.timeGate)} to check fixes)` : "";
   return [
-    ["Days checked", `${count(facts.days.decided)} of ${count(facts.days.total)}${split}`],
+    ["Days checked", `${count(facts.days.decided)} of ${count(facts.days.total)}${keptText(facts.days.kept ?? 0)}`],
     ["Test runs", `${count(facts.probes)}${checks}`],
     ["Stopped half-way and run again", s ? count(s.interrupted) : "–"],
     ["Run twice", count(facts.repeated)],
@@ -1011,9 +1028,11 @@ function plainRows(rows, cls) {
 
 function summaryStrip(f) {
   const s = summaryNumbers(f);
+  const coverage = coverageLine(f);
   return h(
     "div",
     { class: "summary-holder" },
+    coverage ? h("p", { class: "coverage" }, coverage) : null,
     h(
       "dl",
       { class: "summary", "aria-label": "The night in numbers" },
@@ -1035,7 +1054,10 @@ function needsCard(n) {
     h("h3", {}, n.title ?? linked(n.nextStep)),
     h("p", { class: "needs-about" }, about.join(" · ")),
     n.cause ? h("p", {}, twoSentences(n.cause)) : null,
-    n.title ? h("p", {}, linked(n.nextStep)) : null,
+    // A report saved before `why` existed shows its one step instead.
+    n.title && !n.why ? h("p", {}, linked(n.nextStep)) : null,
+    n.why ? h("p", { class: "needs-why" }, `Why you: ${n.why}`) : null,
+    n.command ? h("p", {}, "Run ", h("code", {}, n.command), ".") : null,
     h(
       "p",
       { class: "needs-links" },
@@ -1047,7 +1069,7 @@ function needsCard(n) {
 
 function needsBody(f) {
   const body = [
-    f.needsYou.length ? h("ol", { class: "needs" }, f.needsYou.map(needsCard)) : h("p", {}, "Nothing needs you."),
+    f.needsYou.length ? h("ol", { class: "needs-cards" }, f.needsYou.map(needsCard)) : h("p", {}, "Nothing needs you."),
   ];
   if (f.inProgress?.length) {
     body.push(
@@ -1107,7 +1129,7 @@ function alarmItem(a) {
     "li",
     {},
     a.text,
-    a.tests.length
+    a.tests.length || a.moments?.length
       ? h(
           "details",
           {},
@@ -1117,6 +1139,7 @@ function alarmItem(a) {
             {},
             a.tests.map((t) => h("li", {}, t)),
           ),
+          a.moments?.length ? h("p", {}, `Moments found: ${a.moments.join(", then ")}.`) : null,
         )
       : null,
   );
@@ -1439,6 +1462,7 @@ const PAGES = {
 async function boot() {
   app.mode = document.documentElement.dataset.mode === "recording" ? "recording" : "live";
   const route = routeOf(siteRelative());
+  document.body.dataset.page = route.page;
   if (route.page === "map") {
     // Loading: the empty calendar at once.
     show(h("div", { id: "calendar" }));

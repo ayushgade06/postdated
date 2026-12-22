@@ -63,13 +63,17 @@ body {
   max-width: 1320px;
   padding: 0 1.25rem 3rem;
   font-family: var(--serif);
-  font-size: 1.0625rem;
-  line-height: 1.5;
+  font-size: 1.05rem;
+  line-height: 1.45;
 }
-
 /* Long paths and test names wrap instead of widening the page. */
 main {
   overflow-wrap: anywhere;
+}
+/* Reading pages get the reading size; the Year Map keeps the size it was recorded with. */
+body:not([data-page="map"]) main {
+  font-size: 1.0625rem;
+  line-height: 1.5;
 }
 .months,
 .tonight {
@@ -587,6 +591,10 @@ table.month td {
 .summary .bad {
   color: var(--red);
 }
+.coverage {
+  font-size: 1.0625rem;
+  margin: 0 0 0.75rem;
+}
 .summary-note {
   font-family: var(--ui);
   font-size: 0.9375rem;
@@ -594,7 +602,7 @@ table.month td {
 }
 
 /* Needs you: the strongest section, numbered cards drawn with rules. */
-.needs {
+.needs-cards {
   list-style: none;
   counter-reset: needs;
   margin: 0;
@@ -606,6 +614,13 @@ table.month td {
   position: relative;
   padding: 1rem 0 1rem 3.5rem;
   border-bottom: 1px solid var(--ink);
+}
+/* A card spans its whole column, so its rules meet the section's rule. */
+.paper .needs-card {
+  max-width: none;
+}
+.needs-why {
+  font-style: italic;
 }
 .needs-card::before {
   content: counter(needs);
@@ -626,6 +641,26 @@ table.month td {
 }
 .needs-card p {
   margin: 0 0 0.4rem;
+}
+/* From 900 px up: a wider paper, and Needs you in two equal columns with a rule between them. */
+@media (min-width: 900px) {
+  .paper {
+    max-width: 64rem;
+  }
+  .needs-cards {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .needs-card:nth-child(odd) {
+    padding-right: 1.5rem;
+  }
+  .needs-card:nth-child(even) {
+    border-left: 1px solid var(--ink);
+    padding-left: 5rem;
+  }
+  .needs-card:nth-child(even)::before {
+    left: 1.5rem;
+  }
 }
 .needs-about,
 .needs-links {

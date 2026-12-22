@@ -574,7 +574,8 @@ export const GATE_WORDS: Readonly<Record<(typeof GATE_IDS)[number], string>> = {
   G3: "no new failure on risky days",
   G4: "still passes 100 years ahead",
   G5: "the fix obeys the rules for diffs",
-  G6: "not built yet",
+  // Not built yet: every try records it as not run.
+  G6: "a second fixer reviews the fix",
   G7: "SonarQube's quality gate",
 };
 

@@ -197,7 +197,10 @@ describe("the paper", () => {
       days: { decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 1 },
     };
     expect(web.numbersRows(resumed).slice(0, 3)).toEqual([
-      ["Days checked", "375 of 375 (32 tonight, 343 kept from an earlier night)"],
+      [
+        "Days checked",
+        "375 of 375 (343 of them answered by a test run already on record, for example from pinning down a bug or checking a fix)",
+      ],
       ["Test runs", "32"],
       ["Stopped half-way and run again", "2"],
     ]);

@@ -8,19 +8,21 @@ import { CONDITION_WORDS, falseMerge, GATE_WORDS, gateName, gateStamps, withCond
 import { main, realCommandDeps } from "../src/cli.js";
 import { type AttemptRow, FLAKY_REASON, openLedger } from "../src/ledger.js";
 import {
+  alarmWords,
   breakText,
   buildReport,
   calendarYear,
   capWords,
   chooseText,
+  coverageLine,
   currentNote,
   currentReport,
   EDITOR_INSTRUCTIONS,
   factNumbers,
   falseAlarmCount,
-  gateInWords,
   gateSummary,
   instantText,
+  keptText,
   lateNote,
   linkPulls,
   MASTHEAD_DATE,
@@ -29,6 +31,7 @@ import {
   nextStepFor,
   numbersIn,
   numbersRows,
+  ordinal,
   parseHourMinute,
   pullText,
   type Report,
@@ -41,6 +44,7 @@ import {
   summaryNumbers,
   targetText,
   templateText,
+  turnedDownText,
   twoSentences,
   unknownNumber,
   WEATHER_INTRO,
@@ -172,10 +176,21 @@ describe("reportFacts", () => {
       [f.ids.parked, "parked"],
     ]);
     expect(facts.needsYou[0]).toMatchObject({
-      title: "Finish the fix by hand",
+      title: "Fix it by hand",
+      why: "the crew gave up before it had a fix to offer; its last try is on the details page.",
       tests: 1,
       cause: "Renewal adds a year to 29 February.",
     });
+    expect(facts.needsYou[1]).toMatchObject({
+      title: "Set ANTHROPIC_API_KEY and run the fix again",
+      why: "no model key was set, so the crew could not look for the cause.",
+      command: `postdated fix --bomb ${f.ids.parked}`,
+    });
+    // The title never repeats the step word for word, and never names the bomb.
+    for (const n of facts.needsYou) {
+      expect(n.nextStep.startsWith(n.title)).toBe(false);
+      expect(n.title).not.toContain(n.bombId);
+    }
     expect(facts.needsYou[1]?.nextStep).toBe(`Set ANTHROPIC_API_KEY and run postdated fix --bomb ${f.ids.parked}.`);
     expect(facts.open.map((o) => o.bombId)).toEqual([f.ids.renew, f.ids.parked]);
     expect(facts.modelSpendUsd).toBe(0.004);
@@ -185,14 +200,16 @@ describe("reportFacts", () => {
     const f = fixture();
     const w = reportFacts(f.ledger, SHIFT, MODEL).wrong;
     expect(w.turnedDown).toEqual([
-      "Try 1 to fix the bug in gym (planted sample) that breaks on 14 March 2027 was turned down at G3 (no new failure on risky days): still fails on 14 March 2027.",
+      "gym (planted sample), breaks on 14 March 2027: our time check turned down the first fix. The tests still failed on 14 March 2027.",
     ]);
+    expect(w.turnedDown.join(" ")).not.toMatch(/\bG\d\b|quality gate condition/);
     expect(w.falseAlarms).toEqual({
       count: 2,
       items: [
         {
-          text: "A failure on gym (planted sample) at 20 January 2027, 18:51:48 UTC was dismissed: the instant moved: 18:51:48 then 19:02:13.",
+          text: "A failure on gym (planted sample) at 20 January 2027, 18:51:48 UTC was dismissed: the failing moment moved each time we searched for it, so the date was not the cause.",
           tests: ["a file written just now is fresh"],
+          moments: ["18:51:48 UTC", "19:02:13 UTC"],
         },
         {
           text: "1 test on gym (planted sample) failed once and passed when run again, so we dismissed it.",
@@ -206,7 +223,7 @@ describe("reportFacts", () => {
       "Try 1 to fix the bug in gym (planted sample) that breaks on 1 March 2027 never reached the checks.",
       "No model key was set, so the bug in gym (planted sample) that breaks on 1 June 2027 was put aside.",
       "The crew restarted at 03:12:00 UTC on 28 December 2026.",
-      "Check G6 was not run on any try: not built yet.",
+      "The check that a second fixer reviews the fix was not run on any try: not built yet.",
     ]);
     const all = [...w.turnedDown, ...w.night, ...w.falseAlarms.items.map((a) => a.text)];
     expect(all.some((line) => Object.values(f.ids).some((id) => line.includes(id)))).toBe(false);
@@ -714,8 +731,8 @@ describe("the report files", () => {
     );
     expect(md).toContain(`[pull request #1](${PR_URL})`);
     expect(md).not.toMatch(/\| https:/);
-    expect(md).toContain("## Needs you\n\n1. **Finish the fix by hand**\n\n");
-    expect(md).toContain("2. **Set the model key and run the fix again**");
+    expect(md).toContain("## Needs you\n\n1. **Fix it by hand**\n\n");
+    expect(md).toContain("2. **Set ANTHROPIC_API_KEY and run the fix again**");
     expect(md).not.toContain("### Merged, but the bug is still there");
     // Delivered at 07:00, the shift ended at 09:00.
     expect(md).toContain("The words were written at 07:00 UTC, before the shift ended.");
@@ -981,7 +998,10 @@ describe("small helpers", () => {
       days: { ...facts.days, decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 2 },
     };
     expect(numbersRows(resumed).slice(0, 3)).toEqual([
-      ["Days checked", "375 of 375 (32 tonight, 343 kept from an earlier night)"],
+      [
+        "Days checked",
+        "375 of 375 (343 of them answered by a test run already on record, for example from pinning down a bug or checking a fix)",
+      ],
       ["Test runs", "32 (12 to check fixes)"],
       ["Stopped half-way and run again", "2"],
     ]);
@@ -994,7 +1014,7 @@ describe("small helpers", () => {
       G3: "no new failure on risky days",
       G4: "still passes 100 years ahead",
       G5: "the fix obeys the rules for diffs",
-      G6: "not built yet",
+      G6: "a second fixer reviews the fix",
       G7: "SonarQube's quality gate",
     });
     expect(gateName("G9")).toBe("G9");
@@ -1004,21 +1024,52 @@ describe("small helpers", () => {
       "condition reliability of the new code failed; test coverage of the new code too; new_duplicated_lines",
     );
     expect(withConditionWords("constructor_name")).toBe("constructor_name");
+    const g7 = (detail: string) => [{ check_id: "G7", detail }];
     expect(
-      gateInWords(
-        "G7",
-        "G7: quality gate condition new_coverage failed: 40 (LT 80)\nG7: new issue x at a.js:10: bomb.",
+      turnedDownText(
+        "project-room",
+        "2027-01-01T00:00:00Z",
+        1,
+        g7("G7: quality gate condition new_reliability_rating failed: 4 (GT 1)\nG7: new issue x:y at a.js:10: bomb."),
       ),
     ).toBe(
-      "G7 (SonarQube's quality gate): quality gate condition test coverage of the new code failed and 1 more reason",
+      "project-room, breaks on 1 January 2027: SonarQube turned down the first fix (reliability of the new code, and 1 more reason).",
     );
-    expect(gateInWords("G7", "quality gate condition sqale_rating failed: 2 (GT 1)")).toBe(
-      "G7 (SonarQube's quality gate): quality gate condition sqale_rating failed",
+    // An unknown condition key is shown as it is.
+    expect(
+      turnedDownText("p", "2027-01-01T00:00:00Z", 2, g7("quality gate condition sqale_rating failed: 2 (GT 1)")),
+    ).toBe("p, breaks on 1 January 2027: SonarQube turned down the second fix (sqale_rating).");
+    expect(turnedDownText("p", "2027-01-01T00:00:00Z", 3, g7("G7: new issue x:y at src/a.js:10: bomb."))).toBe(
+      "p, breaks on 1 January 2027: SonarQube turned down the third fix (a new issue in src/a.js).",
     );
-    expect(gateInWords("G2", "G2: fails at 2027-01-01T00:00:01Z: t: no")).toBe(
-      "G2 (passes one second before and after the break): still fails at 00:00:01 UTC on 1 January 2027: 1 test",
+    expect(
+      turnedDownText("gym-pass (planted sample)", "2027-03-01T00:00:00Z", 1, [
+        { check_id: "G3", detail: "G3: still fails at 2028-02-29T12:00:00Z: renew: expected 1." },
+      ]),
+    ).toBe(
+      "gym-pass (planted sample), breaks on 1 March 2027: our time check turned down the first fix. 1 test still failed on 29 February 2028.",
     );
-    expect(gateInWords("G6", null)).toBe("G6 (not built yet)");
+    const g4 = [1, 2, 3, 4, 5]
+      .map((i) => `G4: fails again 100 years ahead, at 2127-01-01T00:00:00Z: t${i}: no`)
+      .join("\n");
+    expect(turnedDownText("p", "2027-01-01T00:00:00Z", 1, [{ check_id: "G4", detail: g4 }])).toBe(
+      "p, breaks on 1 January 2027: our time check turned down the first fix. 5 tests still failed 100 years ahead.",
+    );
+    expect(
+      turnedDownText("p", "2027-01-01T00:00:00Z", 1, [
+        { check_id: "G1", detail: "G1: fails today at 2026-12-21T11:41:05Z: a: no" },
+        { check_id: "G2", detail: "G2: fails at 2027-01-01T00:00:01Z: t: no" },
+        { check_id: "G3", detail: "G3: fails at 2027-11-07T12:00:00Z (passed there before the fix): u: no" },
+        { check_id: "G5", detail: "G5: skip added in test/a.js" },
+        { check_id: "G6", detail: null },
+      ]),
+    ).toBe(
+      "p, breaks on 1 January 2027: our time check, our rules for diffs and the check that a second fixer reviews the fix turned down the first fix (skip added in test/a.js). 1 test failed today. 1 test still failed at 00:00:01 UTC on 1 January 2027. 1 test that passed before the fix failed on 7 November 2027.",
+    );
+    expect(turnedDownText("p", "2027-01-01T00:00:00Z", 1, [])).toBe(
+      "p, breaks on 1 January 2027: a check turned down the first fix.",
+    );
+    expect([1, 2, 3, 10, 11].map(ordinal)).toEqual(["first", "second", "third", "tenth", "11th"]);
     const stamps = gateStamps([
       { attempt_id: "a", check_id: "G7", result: "fail", detail: "new_coverage is 40", finished_at: "t" },
     ] as never);
@@ -1076,8 +1127,20 @@ describe("small helpers", () => {
     expect(web.falseAlarmCount(1)).toBe(falseAlarmCount(1));
     expect(web.falseAlarmCount(2)).toBe("2 false alarms were dismissed.");
     expect(web.WEATHER_INTRO).toBe(WEATHER_INTRO);
-    expect(nextAction({ id: "b1", status: "fixing", dismiss_reason: null }, null, MODEL).title).toBe(
-      "Take over a fix the crew did not finish",
+    expect(nextAction({ id: "b1", status: "fixing", dismiss_reason: null }, null, MODEL)).toMatchObject({
+      title: "Finish the fix the crew started",
+      why: "the shift ended before the crew finished it.",
+      command: "postdated ship --bomb b1",
+    });
+    expect(nextAction({ id: "b1", status: "fixing", dismiss_reason: null }, null, MODEL, "2 times (x)").why).toBe(
+      "the shift ended before the crew finished it, because our time check could not run, 2 times (x).",
+    );
+    expect(nextAction({ id: "b1", status: "parked", dismiss_reason: "no fix after 3 tries." }, null, MODEL).why).toBe(
+      "the crew stopped: no fix after 3 tries.",
+    );
+    expect(nextAction({ id: "b1", status: "parked", dismiss_reason: null }, null, MODEL).why).toBe("the crew stopped.");
+    expect(nextAction({ id: "b1", status: "parked", dismiss_reason: BUDGET_USED_UP }, null, MODEL).why).toContain(
+      "limits.modelBudgetUsd",
     );
     expect(nextAction({ id: "b1", status: "parked", dismiss_reason: BUDGET_USED_UP }, null, MODEL).title).toBe(
       "Raise the model budget and run the fix again",
@@ -1086,12 +1149,47 @@ describe("small helpers", () => {
     expect(
       nextAction({ id: "b1", status: "needs_human", dismiss_reason: null }, "https://github.com/o/r/pull/2", MODEL)
         .title,
-    ).toBe("Review the fix and merge or close it");
+    ).toBe("Review pull request #2");
+    expect(
+      nextAction({ id: "b1", status: "needs_human", dismiss_reason: null }, "https://github.com/o/r/pull/2", MODEL).why,
+    ).toBe("the fix changes product code, and the crew never merges that on its own.");
     expect(
       nextAction({ id: "b1", status: "needs_human", dismiss_reason: null, in_test: 0 }, "u", MODEL, undefined, {
         touches_product: 0,
       }).title,
-    ).toBe("Fix the product code by hand");
+    ).toBe("Fix it by hand");
+  });
+
+  it("words a false alarm and kept days so they are always true, and says how far the crew got", async () => {
+    expect(alarmWords("instant moves with the start time: 2027-01-20T18:51:48Z, then 2027-01-20T19:02:13Z")).toEqual({
+      why: "the failing moment moved each time we searched for it, so the date was not the cause",
+      moments: ["18:51:48 UTC on 20 January 2027", "19:02:13 UTC on 20 January 2027"],
+    });
+    expect(alarmWords("no longer fails at 2027-01-01T00:00:00Z, the instant moved").why).toContain("moved each time");
+    expect(alarmWords("looked wrong.")).toEqual({ why: "looked wrong", moments: [] });
+    expect(alarmWords(null).why).toBe("no reason recorded");
+    expect(keptText(0)).toBe("");
+    expect(keptText(63)).not.toMatch(/earlier night|tonight/);
+    const web = await import(new URL("../web/app.js", import.meta.url).href);
+    expect(web.keptText(63)).toBe(keptText(63));
+
+    const f = fixture();
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    expect(coverageLine(facts)).toBe(
+      "The crew ran the tests of 2 projects on 10 of 750 days up to 6 January 2028 (each project's days counted apart).",
+    );
+    const all = { ...facts, days: { ...facts.days, decided: 740, void: 10 } };
+    expect(coverageLine(all)).toBe("The crew ran the tests of 2 projects on every day up to 6 January 2028.");
+    const one = { ...facts, targets: ["gym"], status: "running" };
+    expect(coverageLine(one)).toBe(
+      "The crew ran the tests of 1 project on 10 of 750 days up to 6 January 2028 so far.",
+    );
+    expect(coverageLine({ ...facts, targets: [] })).toBeUndefined();
+    for (const x of [facts, all, one]) expect(web.coverageLine(x)).toBe(coverageLine(x));
+    const md = reportMarkdown(buildReport(facts, { kind: "skipped", reason: "x" }, "t"));
+    expect(md).toContain(`${coverageLine(facts)}\n\n**3** date bugs found`);
+    expect(md).toContain("  - Moments found: 18:51:48 UTC, then 19:02:13 UTC");
+    expect(md).not.toMatch(/earlier night|instant moves|\bG6\b/);
   });
 
   it("parses HH:MM and finds the next one in host time", () => {

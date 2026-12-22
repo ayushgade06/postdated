@@ -92,6 +92,11 @@ export interface NeedsYouFact {
   status: string;
   /** What to do, in a few words: the title of the item. */
   title: string;
+  /** Why the crew stopped and left it to the reader, in one sentence. */
+  why: string;
+  /** The command to run, when there is one. */
+  command?: string;
+  /** The whole step in one line (report.md). */
   nextStep: string;
   tests: number;
   cause: string | null;
@@ -99,10 +104,11 @@ export interface NeedsYouFact {
   pullNumber: number | null;
 }
 
-/** A dismissed false alarm, in one sentence, and the tests it held. */
+/** A dismissed false alarm, in one sentence, the tests it held, and the moments the searches found, in words. */
 export interface FalseAlarmFact {
   text: string;
   tests: string[];
+  moments?: string[];
 }
 
 /** What went wrong in the night, grouped as the paper shows it (merges that fixed nothing are `mergedNotFixed`). */
@@ -141,7 +147,10 @@ export interface ReportFacts {
     /** Target days that fail only on dismissed false alarms. */
     falseAlarm: number;
     neverDecided: number;
-    /** Decided target days this shift kept from an earlier one, and the rest: run tonight. */
+    /**
+     * Decided target days whose answer was a test run already in the ledger at that moment (made while a bug was
+     * pinned down or a fix checked, before a restart, or by an earlier shift), and the rest: run for the day itself.
+     */
     kept: number;
     runTonight: number;
   };
@@ -269,49 +278,83 @@ function mergeLogAt(ledger: Ledger, shiftId: string, bombId: string): string | u
   return row?.at;
 }
 
-/** What the reader must do about a bomb: a title in a few words, and the step in full. */
+export interface NextAction {
+  /** What to do, in a few words, never a bomb id. */
+  title: string;
+  /** Why the crew left it to the reader. */
+  why: string;
+  command?: string;
+  /** The whole step in one line. */
+  step: string;
+}
+
+/** `Review pull request #4`, from its URL. */
+function reviewTitle(url: string): string {
+  return `Review ${pullText(url)}`;
+}
+
+/** What the reader must do about a bomb: a title in a few words, why the crew stopped, and the step in full. */
 export function nextAction(
   bomb: { id: string; status: string; dismiss_reason: string | null; in_test?: number | null },
   pullUrl: string | null,
   model: string,
   gateBroken?: string,
   pullTry?: Pick<AttemptRow, "touches_product">,
-): { title: string; step: string } {
+): NextAction {
   if (bomb.status !== "needs_human" && bomb.status !== "parked") {
-    const why = gateBroken ? `: the time gate could not run, ${gateBroken}` : "";
+    const broke = gateBroken ? `: the time gate could not run, ${gateBroken}` : "";
+    const command = `postdated ship --bomb ${bomb.id}`;
     return {
-      title: "Take over a fix the crew did not finish",
-      step: `Still unfinished when the shift ended${why}. Run postdated ship --bomb ${bomb.id} to take it on.`,
+      title: "Finish the fix the crew started",
+      why: `the shift ended before the crew finished it${gateBroken ? `, because our time check could not run, ${gateBroken}` : ""}.`,
+      command,
+      step: `Still unfinished when the shift ended${broke}. Run ${command} to take it on.`,
     };
   }
   if (bomb.status === "needs_human") {
     if (pullUrl && testOnlyFixOfProductBug({ in_test: bomb.in_test ?? null }, pullTry)) {
       return {
-        title: "Fix the product code by hand",
+        title: "Fix it by hand",
+        why: "the fix changes only tests, but the bug is in product code, so merging it would leave the bug in place.",
         step: `Review ${pullText(pullUrl)} and fix the product code by hand: the fix changes only tests, but the bug is in product code.`,
       };
     }
     return pullUrl
       ? {
-          title: "Review the fix and merge or close it",
+          title: reviewTitle(pullUrl),
+          why: "the fix changes product code, and the crew never merges that on its own.",
           step: `Review ${pullText(pullUrl)} and merge or close it: the fix changes product code.`,
         }
-      : { title: "Finish the fix by hand", step: "Read the last try on its bomb page and finish the fix by hand." };
+      : {
+          title: "Fix it by hand",
+          why: "the crew gave up before it had a fix to offer; its last try is on the details page.",
+          step: "Read the last try on its bomb page and finish the fix by hand.",
+        };
   }
+  const command = `postdated fix --bomb ${bomb.id}`;
   if (bomb.dismiss_reason === NO_MODEL_KEY) {
     return {
-      title: "Set the model key and run the fix again",
-      step: `Set ${keyName(model)} and run postdated fix --bomb ${bomb.id}.`,
+      title: `Set ${keyName(model)} and run the fix again`,
+      why: "no model key was set, so the crew could not look for the cause.",
+      command,
+      step: `Set ${keyName(model)} and run ${command}.`,
     };
   }
   if (bomb.dismiss_reason === BUDGET_USED_UP) {
     return {
       title: "Raise the model budget and run the fix again",
-      step: `Raise limits.modelBudgetUsd in the config, then run postdated fix --bomb ${bomb.id}.`,
+      why: "the model budget (limits.modelBudgetUsd in the config) was used up.",
+      command,
+      step: `Raise limits.modelBudgetUsd in the config, then run ${command}.`,
     };
   }
   // `postdated ship` and `postdated fix` both refuse a parked bomb with a finding.
-  return { title: "Fix it by hand", step: "Read the finding on its bomb page and fix it by hand." };
+  const stopped = bomb.dismiss_reason ? `: ${withoutStop(bomb.dismiss_reason)}` : "";
+  return {
+    title: "Fix it by hand",
+    why: `the crew stopped${stopped}.`,
+    step: "Read the finding on its bomb page and fix it by hand.",
+  };
 }
 
 export function nextStepFor(...args: Parameters<typeof nextAction>): string {
@@ -363,26 +406,22 @@ export function gateSummary(checkId: string, detail: string | null, knownTests: 
   return parts.length > 0 ? `${checkId} (${parts.join("; ")})` : checkId;
 }
 
-/**
- * A failed gate for a reader: `G3 (no new failure on risky days): new failure on 7 November 2027: 1 test`, its
- * name, dates and SonarQube condition keys in words.
- */
-export function gateInWords(checkId: string, detail: string | null, knownTests: readonly string[] = []): string {
-  const parts = gateParts(checkId, detail, knownTests, true);
-  const head = `${checkId} (${gateName(checkId)})`;
-  return parts.length > 0 ? `${head}: ${parts.join("; ")}` : head;
-}
+type FailureGroup = { times: Set<string>; tests: Set<string>; when: "day" | "instant" | undefined };
 
-function gateParts(checkId: string, detail: string | null, knownTests: readonly string[], plain: boolean): string[] {
-  const failures = new Map<string, { times: Set<string>; tests: Set<string>; when: "day" | "instant" | undefined }>();
+/** A gate's detail read line by line: the time gate's failures grouped by kind, every other line cut to its first clause. */
+function gateFindings(
+  checkId: string,
+  detail: string | null,
+  knownTests: readonly string[],
+): { failures: Map<string, FailureGroup>; others: string[] } {
+  const failures = new Map<string, FailureGroup>();
   const others = new Set<string>();
   for (const raw of (detail ?? "").split("\n")) {
     const line = withoutGateId(checkId, raw);
     if (!line) continue;
     const kind = GATE_FAILURES.find((k) => k.re.test(line));
     if (!kind) {
-      const first = withoutStop(line.split(/ \(|, later than |: /)[0] as string);
-      others.add(plain ? withConditionWords(first) : first);
+      others.add(withoutStop(line.split(/ \(|, later than |: /)[0] as string));
       continue;
     }
     const m = kind.re.exec(line) as RegExpExecArray;
@@ -392,13 +431,107 @@ function gateParts(checkId: string, detail: string | null, knownTests: readonly 
     const test = line.slice(m[0].length).replace(/^: /, "");
     if (test) group.tests.add(testOf(test, knownTests));
   }
+  return { failures, others: [...others] };
+}
+
+function gateParts(checkId: string, detail: string | null, knownTests: readonly string[], plain: boolean): string[] {
+  const { failures, others } = gateFindings(checkId, detail, knownTests);
   const parts = [...failures].map(([what, g]) => {
     const tests = g.tests.size > 0 ? `: ${plural(g.tests.size, "test")}` : "";
     return `${what}${g.when ? timesText(g.times, g.when, plain) : ""}${tests}`;
   });
   const [first] = others;
-  if (first) parts.push(others.size > 1 ? `${first} and ${plural(others.size - 1, "more reason")}` : first);
+  if (first) parts.push(others.length > 1 ? `${first} and ${plural(others.length - 1, "more reason")}` : first);
   return parts;
+}
+
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** `first`, `second`, … `tenth`, then `11th`. */
+export function ordinal(n: number): string {
+  return ORDINALS[n - 1] ?? `${n}th`;
+}
+
+/** A reason of SonarQube's gate or the diff rules in words: no gate id, no condition key. */
+function reasonInWords(line: string): string {
+  const condition = /^quality gate condition (\S+) failed/.exec(line);
+  if (condition) return withConditionWords(condition[1] as string);
+  const issue = /^new issue \S+ at (.+?):\d+$/.exec(line);
+  if (issue) return `a new issue in ${issue[1]}`;
+  return withConditionWords(line);
+}
+
+/** One time-gate failure as a sentence: `1 test still failed on 29 February 2028`. */
+function failureSentence(what: string, g: FailureGroup): string {
+  const who = g.tests.size > 0 ? plural(g.tests.size, "test") : "The tests";
+  const times = g.when ? timesText(g.times, g.when, true) : "";
+  if (what === "fails today") return `${who} failed today`;
+  if (what === "still fails 100 years ahead") return `${who} still failed 100 years ahead`;
+  if (what === "new failure") return `${who} that passed before the fix failed${times}`;
+  return `${who} still failed${times}`;
+}
+
+const TIME_CHECKS = new Set(["G1", "G2", "G3", "G4"]);
+
+/**
+ * A try a gate turned down, for a reader, without gate ids or condition keys:
+ * `gym-pass (planted sample), breaks on 1 March 2027: our time check turned down the first fix. 1 test still
+ * failed on 29 February 2028.` or `…: SonarQube turned down the second fix (reliability of the new code, and 1 more
+ * reason).`
+ */
+export function turnedDownText(
+  project: string,
+  breakUtc: string,
+  tryNumber: number,
+  failed: readonly { check_id: string; detail: string | null }[],
+  knownTests: readonly string[] = [],
+): string {
+  const who: string[] = [];
+  const reasons: string[] = [];
+  const sentences: string[] = [];
+  const time = failed.filter((g) => TIME_CHECKS.has(g.check_id));
+  if (time.length > 0) who.push("our time check");
+  const merged = new Map<string, FailureGroup>();
+  for (const g of time) {
+    const found = gateFindings(g.check_id, g.detail, knownTests);
+    for (const [what, group] of found.failures) {
+      const into = merged.get(what);
+      if (!into) merged.set(what, group);
+      else {
+        for (const t of group.times) into.times.add(t);
+        for (const t of group.tests) into.tests.add(t);
+      }
+    }
+    reasons.push(...found.others.map(reasonInWords));
+  }
+  for (const [what, g] of merged) sentences.push(failureSentence(what, g));
+  for (const g of failed.filter((x) => !TIME_CHECKS.has(x.check_id))) {
+    who.push(
+      g.check_id === "G7"
+        ? "SonarQube"
+        : g.check_id === "G5"
+          ? "our rules for diffs"
+          : `the check that ${gateName(g.check_id)}`,
+    );
+    reasons.push(...gateFindings(g.check_id, g.detail, knownTests).others.map(reasonInWords));
+  }
+  const [first] = reasons;
+  const more = reasons.length > 1 ? `, and ${plural(reasons.length - 1, "more reason")}` : "";
+  const paren = first ? ` (${first}${more})` : "";
+  const checkers = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)}` : (who[0] ?? "a check");
+  const tail = sentences.map((s) => ` ${s}.`).join("");
+  return `${project}, breaks on ${dayText(breakUtc)}: ${checkers} turned down the ${ordinal(tryNumber)} fix${paren}.${tail}`;
+}
+
+const MOVED = /instant mov|the instant moved/i;
+const MOMENT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z|\b\d{2}:\d{2}:\d{2}\b/g;
+
+/** Why a false alarm was dismissed, in words, and the moments the searches found (for the closed details). */
+export function alarmWords(reason: string | null): { why: string; moments: string[] } {
+  const text = withoutStop(reason ?? "no reason recorded");
+  if (!MOVED.test(text)) return { why: text, moments: [] };
+  const moments = [...text.matchAll(MOMENT)].map((m) => (m[0].includes("T") ? instantText(m[0]) : `${m[0]} UTC`));
+  return { why: "the failing moment moved each time we searched for it, so the date was not the cause", moments };
 }
 
 /** Every test of a target that ever failed, by id. */
@@ -452,10 +585,11 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       flaky.set(b.target_id, tests);
       for (const t of ledger.testsOfBomb(b.id)) tests.add(t);
     } else {
-      const why = withoutStop(b.dismiss_reason ?? "no reason recorded");
+      const { why, moments } = alarmWords(b.dismiss_reason);
       alarms.push({
         text: `A failure on ${named(b.target_id)} at ${breakText(b.break_utc)} was dismissed: ${why}.`,
         tests: ledger.testsOfBomb(b.id),
+        ...(moments.length > 0 ? { moments } : {}),
       });
     }
   }
@@ -476,8 +610,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       const failed = gates.filter((g) => g.result === "fail");
       if (failed.length > 0) {
         const known = failedTests(ledger, b.target_id);
-        const why = failed.map((g) => gateInWords(g.check_id, g.detail, known));
-        turnedDown.push(`Try ${a.number} to fix ${bugText(b)} was turned down at ${why.join("; and at ")}.`);
+        turnedDown.push(turnedDownText(named(b.target_id), b.break_utc, a.number, failed, known));
       } else if (a.outcome === "failed" || a.outcome === "error") {
         const what = a.reason && TIRION_LIMIT.test(a.reason) ? "Tirion hit a limit on" : "No fix came from";
         night.push(`${what} try ${a.number} to fix ${bugText(b)}: ${withoutStop(a.reason ?? a.outcome)}.`);
@@ -512,7 +645,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   }
   const restarts = restartTimes(ledger, shiftId);
   for (const at of restarts) night.push(`The crew restarted at ${instantText(at)}.`);
-  if (g6) night.push(`Check G6 was not run on any try: ${withoutStop(g6)}.`);
+  if (g6) night.push(`The check that ${gateName("G6")} was not run on any try: ${withoutStop(g6)}.`);
 
   const mergedFact = (b: BombRow): MergedFact => {
     const pull = ledger.pullOfBomb(b.id);
@@ -545,8 +678,12 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       const last = attempts.at(-1);
       const pullTry = pull ? attempts.find((a) => a.id === pull.attempt_id) : undefined;
       const falseStep = falseMergeStep(ledger, b.id);
-      const action = falseStep
-        ? { title: "Apply the fix by hand", step: falseStep }
+      const action: NextAction = falseStep
+        ? {
+            title: "Apply the fix by hand",
+            why: `${withoutStop(b.dismiss_reason ?? "the merge the crew logged did not happen")}.`,
+            step: falseStep,
+          }
         : nextAction(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken, pullTry);
       return {
         bombId: b.id,
@@ -555,6 +692,8 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
         breakUtc: b.break_utc,
         status: b.status,
         title: action.title,
+        why: action.why,
+        ...(action.command ? { command: action.command } : {}),
         nextStep: action.step,
         tests: ledger.testsOfBomb(b.id).length,
         cause: b.root_cause,
@@ -1050,15 +1189,35 @@ export function summaryNumbers(f: ReportFacts): {
   };
 }
 
+/**
+ * ` (63 of them answered by a test run already on record)`: a kept day took the answer of a run the ledger already
+ * held at that moment (a search for the exact second, a fix check, a run before a restart or an earlier shift).
+ */
+export function keptText(kept: number): string {
+  return kept > 0
+    ? ` (${count(kept)} of them answered by a test run already on record, for example from pinning down a bug or checking a fix)`
+    : "";
+}
+
+/** `The crew ran the tests of 3 projects on every day up to 30 December 2028.`, or how many days it did. */
+export function coverageLine(f: ReportFacts): string | undefined {
+  const n = f.targets.length;
+  if (n === 0) return undefined;
+  const projects = `${count(n)} ${n === 1 ? "project" : "projects"}`;
+  const until = dayText(f.window.lastDay);
+  const done = f.days.decided + f.days.void;
+  if (done >= f.days.total) return `The crew ran the tests of ${projects} on every day up to ${until}.`;
+  const each = n > 1 ? " (each project's days counted apart)" : "";
+  const sofar = f.status === "running" ? " so far" : "";
+  return `The crew ran the tests of ${projects} on ${count(done)} of ${count(f.days.total)} days up to ${until}${sofar}${each}.`;
+}
+
 /** The numbers table: one fact per row, in plain labels. */
 export function numbersRows(f: ReportFacts): [string, string][] {
-  const kept = f.days.kept ?? 0;
-  const split =
-    kept > 0 ? ` (${count(f.days.runTonight ?? 0)} tonight, ${count(kept)} kept from an earlier night)` : "";
   const s = f.probeSplit;
   const checks = s && s.timeGate > 0 ? ` (${count(s.timeGate)} to check fixes)` : "";
   return [
-    ["Days checked", `${count(f.days.decided)} of ${count(f.days.total)}${split}`],
+    ["Days checked", `${count(f.days.decided)} of ${count(f.days.total)}${keptText(f.days.kept ?? 0)}`],
     ["Test runs", `${count(f.probes)}${checks}`],
     // A report saved before the split existed does not know.
     ["Stopped half-way and run again", s ? count(s.interrupted) : "–"],
@@ -1097,10 +1256,11 @@ export function mergedNotFixedText(m: MergedNotFixedFact): string {
 
 function summaryMarkdown(f: ReportFacts): string[] {
   const s = summaryNumbers(f);
+  const coverage = coverageLine(f);
   const parts = [`**${count(s.found)}** date bugs found`, `**${count(s.fixed)}** fixed`];
   if (s.mergedNotFixed > 0) parts.push(`**${count(s.mergedNotFixed)}** merged but not fixed`);
   parts.push(`**${count(s.waiting)}** waiting for you`);
-  const out = [parts.join(" · "), ""];
+  const out = [...(coverage ? [coverage, ""] : []), parts.join(" · "), ""];
   if (s.working > 0) out.push(`${count(s.working)} still being worked on by the crew.`, "");
   return out;
 }
@@ -1171,6 +1331,7 @@ function wrongMarkdown(f: ReportFacts): string[] {
     const items = w.falseAlarms.items.flatMap((a) => [
       `- ${a.text}`,
       ...(a.tests.length ? [`  - Which tests: ${a.tests.join("; ")}`] : []),
+      ...(a.moments?.length ? [`  - Moments found: ${a.moments.join(", then ")}`] : []),
     ]);
     group(WRONG_HEADS.falseAlarms, [falseAlarmCount(w.falseAlarms.count), "", ...items]);
   }
