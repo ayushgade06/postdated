@@ -1,0 +1,23 @@
+diff --git a/src/renew.js b/src/renew.js
+index 6541011..8730584 100644
+--- a/src/renew.js
++++ b/src/renew.js
+@@ -1,9 +1,13 @@
+-const DAY_MS = 86_400_000;
+-
+ /**
+- * When an annual pass bought at `purchase` expires.
+- * PLANTED BUG (bomb 4): a year is not always 365 days.
++ * When an annual pass bought at `purchase` expires: the same calendar day
++ * (UTC) one year later. A 29 Feb purchase expires on 28 Feb of the next year.
+  */
+ export function annualExpiry(purchase) {
+-  return new Date(purchase.getTime() + 365 * DAY_MS);
++  const expiry = new Date(purchase.getTime());
++  const day = expiry.getUTCDate();
++  expiry.setUTCDate(1);
++  expiry.setUTCFullYear(expiry.getUTCFullYear() + 1);
++  const lastDay = new Date(Date.UTC(expiry.getUTCFullYear(), expiry.getUTCMonth() + 1, 0)).getUTCDate();
++  expiry.setUTCDate(Math.min(day, lastDay));
++  return expiry;
+ }

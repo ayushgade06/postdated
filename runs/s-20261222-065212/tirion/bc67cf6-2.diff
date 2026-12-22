@@ -1,0 +1,32 @@
+diff --git a/src/renew.js b/src/renew.js
+index 6541011..29c07c1 100644
+--- a/src/renew.js
++++ b/src/renew.js
+@@ -5,5 +5,11 @@ const DAY_MS = 86_400_000;
+  * PLANTED BUG (bomb 4): a year is not always 365 days.
+  */
+ export function annualExpiry(purchase) {
+-  return new Date(purchase.getTime() + 365 * DAY_MS);
++  const expiry = new Date(purchase.getTime());
++  expiry.setUTCFullYear(purchase.getUTCFullYear() + 1);
++  // 29 Feb has no twin next year: expire on 28 Feb instead of rolling into March.
++  if (expiry.getUTCMonth() !== purchase.getUTCMonth()) {
++    expiry.setTime(expiry.getTime() - expiry.getUTCDate() * DAY_MS);
++  }
++  return expiry;
+ }
+diff --git a/test/renew.test.js b/test/renew.test.js
+index 0d674b3..7cfe23c 100644
+--- a/test/renew.test.js
++++ b/test/renew.test.js
+@@ -6,6 +6,10 @@ import { annualExpiry } from "../src/renew.js";
+ // 2027-03-01T00:00:00Z until 2028-03-01T00:00:00Z, whose year holds 29 Feb.
+ test("an annual pass expires on the same day next year", () => {
+   const bought = new Date();
++  // 29 Feb has no same day next year; buy on 28 Feb when today is a leap day.
++  if (bought.getUTCMonth() === 1 && bought.getUTCDate() === 29) {
++    bought.setUTCDate(28);
++  }
+   const expiry = annualExpiry(bought);
+   assert.deepEqual([expiry.getUTCMonth(), expiry.getUTCDate()], [bought.getUTCMonth(), bought.getUTCDate()]);
+ });

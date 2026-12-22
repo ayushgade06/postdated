@@ -16,10 +16,8 @@
   default, `limits.rebisectMinutes`) has run, so even a tiny window takes at least that long once a day fails.
 - **An unscoped bisect runs the whole suite.** Node 22's JUnit output names no test file, so those probes use
   the target's `testFiles`: exact, only slower.
-- **The live Detective has not run yet.** No `ANTHROPIC_API_KEY` was set on the night host, so the M5 live check
-  wrote the two findings by hand (marked so in `root_cause`) and ran only the real Tirion; the no-key path parked
-  the bomb as designed. The Detective's JSON for the other gym-pass bombs is still to be produced. Its code path is
-  covered by tests with Omega's scripted model.
+- **Traces were not sent to Future AGI.** Access was still on the early-access list, so there were no keys. The official
+  night's trace is a local file, `runs/s-20261222-065212/trace.json`.
 - **G6 is not built.** Every gate records G6 as `not_run` ("not built yet"), never as passed.
 - **G5 reads the diff text only.** It counts `test(`/`it(`/`describe(`, skips and `assert`/`expect(` per changed
   test file and looks for later dates in added lines. A test that changes its own input instead (the live renew.js

@@ -1,0 +1,15 @@
+diff --git a/test/visits.test.js b/test/visits.test.js
+index 4918ee9..f6e0076 100644
+--- a/test/visits.test.js
++++ b/test/visits.test.js
+@@ -5,6 +5,8 @@ import { recentVisits } from "../src/visits.js";
+ // PLANTED BOMB 2 (rolling window, bug in the test): a fixed visit compared
+ // with the real clock leaves the 90-day window at 2027-03-01T18:00:00Z.
+ test("a recent visit is counted", () => {
+-  const visits = [{ member: "m-1", at: "2026-12-01T18:00:00Z" }];
+-  assert.equal(recentVisits(visits, new Date()).length, 1);
++  const now = new Date();
++  const at = new Date(now.getTime() - 21 * 86_400_000).toISOString();
++  const visits = [{ member: "m-1", at }];
++  assert.equal(recentVisits(visits, now).length, 1);
+ });

@@ -1,0 +1,49 @@
+diff --git a/src/classes.js b/src/classes.js
+index 4a2b983..37c6ad3 100644
+--- a/src/classes.js
++++ b/src/classes.js
+@@ -1,11 +1,25 @@
+-const HOUR_MS = 3_600_000;
++/** Wall-clock fields of `date` in `zone`, encoded as a UTC millisecond count. */
++function wallClockMs(date, zone) {
++  const parts = new Intl.DateTimeFormat("en-GB", {
++    timeZone: zone, hourCycle: "h23",
++    year: "numeric", month: "numeric", day: "numeric",
++    hour: "numeric", minute: "numeric", second: "numeric",
++  }).formatToParts(date);
++  const get = (type) => Number(parts.find((p) => p.type === type).value);
++  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"), date.getUTCMilliseconds());
++}
+ 
+ /**
+- * The same class slot one day later.
+- * PLANTED BUG (bomb 5): a day is not always 24 hours of local time.
++ * The same class slot one calendar day later in `zone`
++ * (a local day is 23 or 25 hours on clock-change days).
+  */
+-export function sameTimeTomorrow(date) {
+-  return new Date(date.getTime() + 24 * HOUR_MS);
++export function sameTimeTomorrow(date, zone = "Europe/London") {
++  const wall = wallClockMs(date, zone) + 86_400_000;
++  let utc = wall - (wallClockMs(date, zone) - date.getTime());
++  for (let i = 0; i < 2; i++) {
++    utc = wall - (wallClockMs(new Date(utc), zone) - utc);
++  }
++  return new Date(utc);
+ }
+ 
+ /** The local hour (0-23) of `date` in `zone`. */
+diff --git a/test/classes.test.js b/test/classes.test.js
+index ede1840..8aa7727 100644
+--- a/test/classes.test.js
++++ b/test/classes.test.js
+@@ -6,6 +6,8 @@ import { localHour, sameTimeTomorrow } from "../src/classes.js";
+ // 2027-03-27T01:00:00Z until 2027-03-28T01:00:00Z and from
+ // 2027-10-30T01:00:00Z until 2027-10-31T01:00:00Z (UK clock changes).
+ test("tomorrow's class starts at the same London hour", () => {
++  // Today's noon (UTC) class slot: a time that exists on every London day.
+   const now = new Date();
+-  assert.equal(localHour(sameTimeTomorrow(now), "Europe/London"), localHour(now, "Europe/London"));
++  now.setUTCHours(12, 0, 0, 0);
++  assert.equal(localHour(sameTimeTomorrow(now, "Europe/London"), "Europe/London"), localHour(now, "Europe/London"));
+ });

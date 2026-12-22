@@ -1,0 +1,13 @@
+diff --git a/tests/begin-scope-retry.test.js b/tests/begin-scope-retry.test.js
+index 75faaf1..7edad4f 100644
+--- a/tests/begin-scope-retry.test.js
++++ b/tests/begin-scope-retry.test.js
+@@ -14,7 +14,7 @@ import { saveAgentConnection } from "../client/agent-connection.mjs";
+ import { openMcpTestClient } from "../scripts/mcp-test-client.mjs";
+ import { setTier } from "../server/autonomy-tiers.mjs";
+ 
+-const expiresAt = "2027-01-01T00:00:00.000Z";
++const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+ const scopeA = { repository: "test/repo", ref: "main", paths: ["src/a.js"], expiresAt };
+ const scopeB = { repository: "test/repo", ref: "main", paths: ["src/b.js"], expiresAt };
+ 
