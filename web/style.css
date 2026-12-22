@@ -39,8 +39,12 @@
   --blue: #1f4e9e;
   --pencil: #6b6b73;
   --numerals: "Big Shoulders Display", "Arial Narrow", sans-serif;
+  /* Only for ink stamps: FIXED on the calendar and the gate stamps of a bomb page. */
   --type: "Special Elite", "Courier New", monospace;
   --serif: "Newsreader", Georgia, serif;
+  /* Every small label, line and control. */
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 * {
@@ -61,6 +65,19 @@ body {
   font-family: var(--serif);
   font-size: 1.05rem;
   line-height: 1.45;
+}
+/* Long paths and test names wrap instead of widening the page. */
+main {
+  overflow-wrap: anywhere;
+}
+/* Reading pages get the reading size; the Year Map keeps the size it was recorded with. */
+body:not([data-page="map"]) main {
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+.months,
+.tonight {
+  overflow-wrap: normal;
 }
 
 a {
@@ -122,7 +139,7 @@ a {
   padding: 0;
 }
 .masthead-bar nav a {
-  font-family: var(--type);
+  font-family: var(--ui);
   text-decoration: none;
   border-bottom: 2px solid transparent;
 }
@@ -131,12 +148,12 @@ a {
 }
 .shift-line {
   margin: 0 0 0 auto;
-  font-family: var(--type);
+  font-family: var(--ui);
   font-size: 0.95rem;
 }
 
 .recording {
-  font-family: var(--type);
+  font-family: var(--ui);
   border: 2px solid var(--ink);
   padding: 0.4rem 0.75rem;
   margin: 1rem 0 0;
@@ -158,16 +175,26 @@ button {
   cursor: pointer;
 }
 
+button {
+  font-family: var(--ui);
+}
 .notice {
-  font-family: var(--type);
+  font-family: var(--ui);
   border-left: 4px solid var(--ink);
   padding: 0.25rem 0.75rem;
 }
 .notice.error {
   border-left-color: var(--red);
 }
+.notice.alert {
+  border-left-color: var(--red);
+  color: var(--red);
+  font-weight: 700;
+  font-size: 1.125rem;
+}
 code {
-  font-family: var(--type);
+  font-family: var(--mono);
+  font-size: max(0.9375em, 0.875rem);
 }
 
 /* ------------------------------------------------------------- the year map */
@@ -183,7 +210,7 @@ code {
   border: 2px solid var(--ink);
   border-bottom: none;
   margin-right: -2px;
-  font-family: var(--type);
+  font-family: var(--ui);
   padding: 0.3rem 0.9rem;
 }
 .tabs button[aria-selected="true"] {
@@ -206,7 +233,7 @@ code {
   padding-left: 0;
 }
 .tonight dt {
-  font-family: var(--type);
+  font-family: var(--ui);
   font-size: 0.9rem;
 }
 .tonight dd {
@@ -224,7 +251,7 @@ code {
 }
 
 .state-line {
-  font-family: var(--type);
+  font-family: var(--ui);
 }
 .state-line.proud {
   font-family: var(--numerals);
@@ -237,7 +264,7 @@ code {
   display: flex;
   gap: 0.5rem;
   align-items: center;
-  font-family: var(--type);
+  font-family: var(--ui);
   margin: 0.75rem 0;
 }
 .year-switch button[aria-pressed="true"] {
@@ -302,7 +329,7 @@ table.month caption {
   border-bottom: 2px solid var(--ink);
 }
 table.month th {
-  font-family: var(--type);
+  font-family: var(--ui);
   font-weight: 400;
   font-size: 0.75rem;
   padding: 0.2rem 0;
@@ -351,7 +378,7 @@ table.month td {
   position: absolute;
   left: 0.25rem;
   bottom: 0.1rem;
-  font-family: var(--type);
+  font-family: var(--ui);
   font-size: 0.7rem;
   color: var(--red);
 }
@@ -434,15 +461,15 @@ table.month td {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1.25rem;
-  font-family: var(--type);
-  font-size: 0.85rem;
+  font-family: var(--ui);
+  font-size: 0.875rem;
   margin: 1.25rem 0 0;
   padding: 0;
   list-style: none;
 }
 
 .ticker {
-  font-family: var(--type);
+  font-family: var(--ui);
   border-top: 2px solid var(--ink);
   border-bottom: 2px solid var(--ink);
   padding: 0.4rem 0;
@@ -452,7 +479,7 @@ table.month td {
   text-overflow: ellipsis;
 }
 .restart-strip {
-  font-family: var(--type);
+  font-family: var(--ui);
   background: var(--ink);
   color: var(--paper);
   padding: 0.4rem 0.75rem;
@@ -461,8 +488,19 @@ table.month td {
 
 /* ------------------------------------------------------------- the postdate */
 
+/* One reading column, like a printed page: rules and white space, no boxes. */
 .paper {
-  margin-top: 1.5rem;
+  max-width: 46rem;
+  margin: 1.5rem auto 0;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+.paper p,
+.paper li {
+  max-width: 70ch;
+}
+.paper section {
+  margin-top: 3rem;
 }
 .paper-head {
   text-align: center;
@@ -477,17 +515,21 @@ table.month td {
   line-height: 1;
 }
 .paper-date {
-  font-family: var(--type);
+  font-family: var(--serif);
   font-size: 1.15rem;
   margin: 0.4rem 0 0;
   border-top: 1px solid var(--ink);
   border-bottom: 1px solid var(--ink);
   padding: 0.2rem 0;
 }
+.paper-head p {
+  max-width: none;
+}
 .paper-delivered {
-  font-size: 0.8rem;
-  color: var(--pencil);
-  margin: 0.25rem 0 0;
+  font-family: var(--ui);
+  font-size: 1rem;
+  color: var(--ink);
+  margin: 0.4rem 0 0;
 }
 .paper h1 {
   font-family: var(--serif);
@@ -497,35 +539,173 @@ table.month td {
   margin: 1rem 0 0.5rem;
 }
 .paper .lead {
-  font-size: 1.25rem;
+  font-size: 1.125rem;
 }
-.columns {
-  column-count: 3;
-  column-gap: 2rem;
-  column-rule: 1px solid var(--ink);
-}
-.columns section {
-  break-inside: avoid;
-  margin-bottom: 1.25rem;
-}
-@media (max-width: 1000px) {
-  .columns {
-    column-count: 2;
-  }
-}
-@media (max-width: 640px) {
-  .columns {
-    column-count: 1;
-  }
-}
+/* One heading style for every section, and a smaller one for the groups inside. */
 .paper h2 {
   font-family: var(--serif);
   font-weight: 700;
-  font-size: 1.2rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 1.6rem;
+  line-height: 1.2;
+  border-top: 3px solid var(--ink);
+  padding-top: 0.4rem;
+  margin: 0 0 0.75rem;
+}
+.paper h3 {
+  font-family: var(--ui);
+  font-weight: 700;
+  font-size: 1rem;
+  margin: 1.5rem 0 0.4rem;
+}
+
+/* The summary strip: four big numbers with plain labels under them. */
+.summary-holder {
+  margin-top: 2rem;
+  border-top: 1px solid var(--ink);
   border-bottom: 1px solid var(--ink);
+  padding: 0.75rem 0;
+}
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 1rem;
+  margin: 0;
+}
+.summary .sum {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+.summary .sum dd {
+  margin: 0;
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 3.25rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.summary dt {
+  font-family: var(--ui);
+  font-size: 1rem;
+}
+.summary .bad {
+  color: var(--red);
+}
+.coverage {
+  font-size: 1.0625rem;
+  margin: 0 0 0.75rem;
+}
+.summary-note {
+  font-family: var(--ui);
+  font-size: 0.9375rem;
+  margin: 0.5rem 0 0;
+}
+
+/* Needs you: the strongest section, numbered cards drawn with rules. */
+.needs-cards {
+  list-style: none;
+  counter-reset: needs;
+  margin: 0;
+  padding: 0;
+  border-top: 3px solid var(--red);
+}
+.needs-card {
+  counter-increment: needs;
+  position: relative;
+  padding: 1rem 0 1rem 3.5rem;
+  border-bottom: 1px solid var(--ink);
+}
+/* A card spans its whole column, so its rules meet the section's rule. */
+.paper .needs-card {
+  max-width: none;
+}
+.needs-why {
+  font-style: italic;
+}
+.needs-card::before {
+  content: counter(needs);
+  position: absolute;
+  left: 0;
+  top: 0.9rem;
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 2.6rem;
+  line-height: 1;
+  color: var(--red);
+}
+.needs-card h3 {
+  font-family: var(--serif);
+  font-size: 1.375rem;
+  line-height: 1.25;
   margin: 0 0 0.4rem;
+}
+.needs-card p {
+  margin: 0 0 0.4rem;
+}
+/* From 900 px up: a wider paper, and Needs you in two equal columns with a rule between them. */
+@media (min-width: 900px) {
+  .paper {
+    max-width: 64rem;
+  }
+  .needs-cards {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .needs-card:nth-child(odd) {
+    padding-right: 1.5rem;
+  }
+  .needs-card:nth-child(even) {
+    border-left: 1px solid var(--ink);
+    padding-left: 5rem;
+  }
+  .needs-card:nth-child(even)::before {
+    left: 1.5rem;
+  }
+}
+.needs-about,
+.needs-links {
+  font-family: var(--ui);
+  font-size: 0.9375rem;
+}
+.needs-card .needs-links a {
+  font-weight: 700;
+}
+
+.plain-list {
+  padding-left: 1.25rem;
+}
+.plain-list li {
+  margin-bottom: 0.5rem;
+}
+.plain-list details {
+  font-family: var(--ui);
+  font-size: 0.9375rem;
+  margin-top: 0.25rem;
+}
+.plain-list summary {
+  cursor: pointer;
+}
+.note,
+.late {
+  font-family: var(--ui);
+  font-size: 0.9375rem;
+}
+.tag {
+  font-family: var(--ui);
+  font-size: 0.875rem;
+  border: 1px solid var(--pencil);
+  color: var(--ink);
+  padding: 0 0.3rem;
+  white-space: nowrap;
+}
+.figure,
+table.plain td,
+table.rows td {
+  font-variant-numeric: tabular-nums;
+}
+table.rows th {
+  width: 60%;
+  font-family: var(--ui);
 }
 .weather {
   display: grid;
@@ -540,8 +720,8 @@ table.month td {
   flex-direction: column;
   align-items: center;
   border-left: 1px solid var(--ink);
-  font-family: var(--type);
-  font-size: 0.9rem;
+  font-family: var(--ui);
+  font-size: 0.9375rem;
   padding: 0.3rem 0.1rem;
   min-width: 0;
 }
@@ -556,8 +736,9 @@ table.month td {
   line-height: 1.2;
 }
 .weather .w-word {
-  font-size: 0.8rem;
-  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-align: center;
 }
 .weather .storm {
   color: var(--red);
@@ -581,29 +762,13 @@ table.month td {
   }
 }
 .weather-legend {
-  font-family: var(--type);
-  font-size: 0.85rem;
+  font-family: var(--ui);
+  font-size: 0.9375rem;
   margin: 0 0 1rem;
 }
 .nowrap {
   white-space: nowrap;
   overflow-wrap: normal;
-}
-.needs-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.needs-item {
-  border-bottom: 1px solid var(--ink);
-  padding: 0.3rem 0;
-}
-.needs-item > p {
-  margin: 0 0 0.2rem;
-}
-.needs-head {
-  font-family: var(--type);
-  font-size: 0.9rem;
 }
 table.plug th {
   width: 50%;
@@ -614,7 +779,7 @@ table.plug th {
 table.plain {
   border-collapse: collapse;
   width: 100%;
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
 }
 table.plain th,
 table.plain td {
@@ -625,19 +790,59 @@ table.plain td {
   overflow-wrap: anywhere;
 }
 table.plain th {
-  font-family: var(--type);
-  font-weight: 400;
+  font-family: var(--ui);
+  font-weight: 700;
   overflow-wrap: normal;
 }
-.corrections li {
-  margin-bottom: 0.25rem;
-}
-.numbers {
-  font-family: var(--type);
-}
 .byline {
-  font-size: 0.85rem;
+  font-size: 0.9375rem;
   font-style: italic;
+}
+
+/* A narrow screen: each table row becomes a block of labelled lines. */
+@media (max-width: 40rem) {
+  table.plain thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  table.plain,
+  table.plain tbody,
+  table.plain tr,
+  table.plain th,
+  table.plain td {
+    display: block;
+    width: 100%;
+  }
+  table.plain tr {
+    border-bottom: 1px solid var(--ink);
+    padding: 0.4rem 0;
+  }
+  table.plain th,
+  table.plain td {
+    border-bottom: none;
+    padding: 0.1rem 0;
+  }
+  table.plain td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-family: var(--ui);
+    font-weight: 700;
+  }
+  .needs-card {
+    padding-left: 2.5rem;
+  }
+  .needs-card::before {
+    font-size: 2rem;
+  }
+  .before-after {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .before-after div + div {
+    border-left: none;
+    border-top: 2px solid var(--ink);
+  }
 }
 
 /* ------------------------------------------------------------- bomb page */
@@ -671,8 +876,8 @@ table.plain th {
   color: var(--red);
 }
 .diff {
-  font-family: "Courier New", monospace;
-  font-size: 0.85rem;
+  font-family: var(--mono);
+  font-size: 0.875rem;
   border: 1px solid var(--ink);
   padding: 0.5rem;
   overflow-x: auto;
@@ -694,7 +899,7 @@ table.plain th {
 .gates li {
   border: 2px solid currentColor;
   padding: 0.3rem 0.5rem;
-  font-family: var(--type);
+  font-family: var(--ui);
   max-width: 15rem;
   transform: rotate(-2deg);
 }
@@ -710,10 +915,19 @@ table.plain th {
 .gates .NOT {
   color: var(--pencil);
 }
+.gates .g-stamp {
+  display: block;
+  font-family: var(--type);
+}
+.gates .g-name {
+  display: block;
+  font-weight: 700;
+  font-size: 0.9375rem;
+}
 .gates small {
   display: block;
   color: var(--ink);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
 }
 
 /* ------------------------------------------------------------- print */
@@ -743,8 +957,11 @@ table.plain th {
   .day {
     min-height: 2.1rem;
   }
-  .columns {
-    column-count: 2;
+  .paper section {
+    break-inside: avoid-page;
+  }
+  .needs-card {
+    break-inside: avoid;
   }
   a {
     text-decoration: none;

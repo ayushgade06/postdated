@@ -20,7 +20,9 @@ import {
   tokensOf,
 } from "./agents.js";
 import {
+  bugStillInProduct,
   falseMerge,
+  gateName,
   gateProbeCount,
   isPlantedSample,
   needsReader,
@@ -29,10 +31,12 @@ import {
   shiftBombs,
   shiftDays,
   shiftWindow,
+  withConditionWords,
 } from "./api.js";
 import type { Config } from "./config.js";
 import {
   type AttemptRow,
+  type BombRow,
   confirmedAndDismissed,
   FLAKY_REASON,
   type Ledger,
@@ -74,15 +78,47 @@ export interface MergedFact {
   pullNumber: number | null;
 }
 
+/** A merge whose fix changed only tests while the bug is in product code (`bugStillInProduct`): not fixed. */
+export interface MergedNotFixedFact extends MergedFact {
+  /** Where the Detective found the bug, or null. */
+  file: string | null;
+}
+
 export interface NeedsYouFact {
   bombId: string;
   target: string;
   planted: boolean;
   breakUtc: string;
   status: string;
+  /** What to do, in a few words: the title of the item. */
+  title: string;
+  /** Why the crew stopped and left it to the reader, in one sentence. */
+  why: string;
+  /** The command to run, when there is one. */
+  command?: string;
+  /** The whole step in one line (report.md). */
   nextStep: string;
+  tests: number;
+  cause: string | null;
   pullRequest: string | null;
   pullNumber: number | null;
+}
+
+/** A dismissed false alarm, in one sentence, the tests it held, and the moments the searches found, in words. */
+export interface FalseAlarmFact {
+  text: string;
+  tests: string[];
+  moments?: string[];
+}
+
+/** What went wrong in the night, grouped as the paper shows it (merges that fixed nothing are `mergedNotFixed`). */
+export interface WrongFacts {
+  /** Tries a gate turned down, one plain line each. */
+  turnedDown: string[];
+  /** How many bombs were dismissed, and why, one sentence each. */
+  falseAlarms: { count: number; items: FalseAlarmFact[] };
+  /** Restarts, days never decided, tries with no verdict, checks not built yet. */
+  night: string[];
 }
 
 export interface WeatherMonth {
@@ -111,7 +147,10 @@ export interface ReportFacts {
     /** Target days that fail only on dismissed false alarms. */
     falseAlarm: number;
     neverDecided: number;
-    /** Decided target days this shift kept from an earlier one, and the rest: run tonight. */
+    /**
+     * Decided target days whose answer was a test run already in the ledger at that moment (made while a bug was
+     * pinned down or a fix checked, before a restart, or by an earlier shift), and the rest: run for the day itself.
+     */
     kept: number;
     runTonight: number;
   };
@@ -125,13 +164,16 @@ export interface ReportFacts {
   /** Of the confirmed bombs, the ones on planted samples. */
   plantedBombs: number;
   tries: number;
+  /** Merged and fixed: real projects first. */
   merged: MergedFact[];
+  /** Merged, but the bug is still in product code. */
+  mergedNotFixed: MergedNotFixedFact[];
   /** Bombs that still go off: confirmed or further along, not merged, not dismissed. */
   open: { bombId: string; target: string; planted: boolean; breakUtc: string; tests: number }[];
   needsYou: NeedsYouFact[];
   /** Unfinished bombs of a shift that is still running: the crew's, not the reader's. */
   inProgress: { bombId: string; target: string; planted: boolean; breakUtc: string }[];
-  corrections: string[];
+  wrong: WrongFacts;
   weather: { year: number; months: WeatherMonth[] };
   modelSpendUsd: number;
 }
@@ -145,6 +187,19 @@ export function targetText(x: { target: string; planted?: boolean }): string {
 export function dayText(isoDay: string): string {
   const [y, m, d] = isoDay.slice(0, 10).split("-").map(Number) as [number, number, number];
   return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+/** `1 March 2027, 00:00 UTC`, with the seconds when they are not zero. */
+export function breakText(iso: string): string {
+  const time = iso.slice(17, 19) === "00" ? iso.slice(11, 16) : iso.slice(11, 19);
+  return `${dayText(iso)}, ${time} UTC`;
+}
+
+/** The first two sentences of a text. */
+export function twoSentences(text: string): string {
+  const first = text.indexOf(". ");
+  const second = first >= 0 ? text.indexOf(". ", first + 2) : -1;
+  return (second >= 0 ? text.slice(0, second + 1) : text).trim();
 }
 
 /** `09:30:00 UTC on 14 March 2027`. */
@@ -223,31 +278,87 @@ function mergeLogAt(ledger: Ledger, shiftId: string, bombId: string): string | u
   return row?.at;
 }
 
-export function nextStepFor(
+export interface NextAction {
+  /** What to do, in a few words, never a bomb id. */
+  title: string;
+  /** Why the crew left it to the reader. */
+  why: string;
+  command?: string;
+  /** The whole step in one line. */
+  step: string;
+}
+
+/** `Review pull request #4`, from its URL. */
+function reviewTitle(url: string): string {
+  return `Review ${pullText(url)}`;
+}
+
+/** What the reader must do about a bomb: a title in a few words, why the crew stopped, and the step in full. */
+export function nextAction(
   bomb: { id: string; status: string; dismiss_reason: string | null; in_test?: number | null },
   pullUrl: string | null,
   model: string,
   gateBroken?: string,
   pullTry?: Pick<AttemptRow, "touches_product">,
-): string {
+): NextAction {
   if (bomb.status !== "needs_human" && bomb.status !== "parked") {
-    const why = gateBroken ? `: the time gate could not run, ${gateBroken}` : "";
-    return `Still unfinished when the shift ended${why}. Run postdated ship --bomb ${bomb.id} to take it on.`;
+    const broke = gateBroken ? `: the time gate could not run, ${gateBroken}` : "";
+    const command = `postdated ship --bomb ${bomb.id}`;
+    return {
+      title: "Finish the fix the crew started",
+      why: `the shift ended before the crew finished it${gateBroken ? `, because our time check could not run, ${gateBroken}` : ""}.`,
+      command,
+      step: `Still unfinished when the shift ended${broke}. Run ${command} to take it on.`,
+    };
   }
   if (bomb.status === "needs_human") {
     if (pullUrl && testOnlyFixOfProductBug({ in_test: bomb.in_test ?? null }, pullTry)) {
-      return `Review ${pullText(pullUrl)} and fix the product code by hand: the fix changes only tests, but the bug is in product code.`;
+      return {
+        title: "Fix it by hand",
+        why: "the fix changes only tests, but the bug is in product code, so merging it would leave the bug in place.",
+        step: `Review ${pullText(pullUrl)} and fix the product code by hand: the fix changes only tests, but the bug is in product code.`,
+      };
     }
     return pullUrl
-      ? `Review ${pullText(pullUrl)} and merge or close it: the fix changes product code.`
-      : "Read the last try on its bomb page and finish the fix by hand.";
+      ? {
+          title: reviewTitle(pullUrl),
+          why: "the fix changes product code, and the crew never merges that on its own.",
+          step: `Review ${pullText(pullUrl)} and merge or close it: the fix changes product code.`,
+        }
+      : {
+          title: "Fix it by hand",
+          why: "the crew gave up before it had a fix to offer; its last try is on the details page.",
+          step: "Read the last try on its bomb page and finish the fix by hand.",
+        };
   }
-  if (bomb.dismiss_reason === NO_MODEL_KEY) return `Set ${keyName(model)} and run postdated fix --bomb ${bomb.id}.`;
+  const command = `postdated fix --bomb ${bomb.id}`;
+  if (bomb.dismiss_reason === NO_MODEL_KEY) {
+    return {
+      title: `Set ${keyName(model)} and run the fix again`,
+      why: "no model key was set, so the crew could not look for the cause.",
+      command,
+      step: `Set ${keyName(model)} and run ${command}.`,
+    };
+  }
   if (bomb.dismiss_reason === BUDGET_USED_UP) {
-    return `Raise limits.modelBudgetUsd in the config, then run postdated fix --bomb ${bomb.id}.`;
+    return {
+      title: "Raise the model budget and run the fix again",
+      why: "the model budget (limits.modelBudgetUsd in the config) was used up.",
+      command,
+      step: `Raise limits.modelBudgetUsd in the config, then run ${command}.`,
+    };
   }
   // `postdated ship` and `postdated fix` both refuse a parked bomb with a finding.
-  return "Read the finding on its bomb page and fix it by hand.";
+  const stopped = bomb.dismiss_reason ? `: ${withoutStop(bomb.dismiss_reason)}` : "";
+  return {
+    title: "Fix it by hand",
+    why: `the crew stopped${stopped}.`,
+    step: "Read the finding on its bomb page and fix it by hand.",
+  };
+}
+
+export function nextStepFor(...args: Parameters<typeof nextAction>): string {
+  return nextAction(...args).step;
 }
 
 const TIRION_LIMIT = /limit/i;
@@ -271,10 +382,11 @@ const GATE_FAILURES: readonly { re: RegExp; what: string; when?: "day" | "instan
 
 const SHOWN_TIMES = 3;
 
-function timesText(times: ReadonlySet<string>, when: "day" | "instant"): string {
+function timesText(times: ReadonlySet<string>, when: "day" | "instant", plain: boolean): string {
   const all = [...times];
   const more = all.length - SHOWN_TIMES;
-  const shown = all.slice(0, SHOWN_TIMES).join(", ");
+  const words = (t: string) => (!plain ? t : when === "day" ? dayText(t) : instantText(t));
+  const shown = all.slice(0, SHOWN_TIMES).map(words).join(", ");
   return ` ${when === "day" ? "on" : "at"} ${shown}${more > 0 ? ` and ${plural(more, `more ${when}`)}` : ""}`;
 }
 
@@ -290,7 +402,19 @@ function testOf(text: string, known: readonly string[]): string {
  * that names no test (the diff rules, SonarQube) is cut to its first clause, the others are counted.
  */
 export function gateSummary(checkId: string, detail: string | null, knownTests: readonly string[] = []): string {
-  const failures = new Map<string, { times: Set<string>; tests: Set<string>; when: "day" | "instant" | undefined }>();
+  const parts = gateParts(checkId, detail, knownTests, false);
+  return parts.length > 0 ? `${checkId} (${parts.join("; ")})` : checkId;
+}
+
+type FailureGroup = { times: Set<string>; tests: Set<string>; when: "day" | "instant" | undefined };
+
+/** A gate's detail read line by line: the time gate's failures grouped by kind, every other line cut to its first clause. */
+function gateFindings(
+  checkId: string,
+  detail: string | null,
+  knownTests: readonly string[],
+): { failures: Map<string, FailureGroup>; others: string[] } {
+  const failures = new Map<string, FailureGroup>();
   const others = new Set<string>();
   for (const raw of (detail ?? "").split("\n")) {
     const line = withoutGateId(checkId, raw);
@@ -307,13 +431,107 @@ export function gateSummary(checkId: string, detail: string | null, knownTests: 
     const test = line.slice(m[0].length).replace(/^: /, "");
     if (test) group.tests.add(testOf(test, knownTests));
   }
+  return { failures, others: [...others] };
+}
+
+function gateParts(checkId: string, detail: string | null, knownTests: readonly string[], plain: boolean): string[] {
+  const { failures, others } = gateFindings(checkId, detail, knownTests);
   const parts = [...failures].map(([what, g]) => {
     const tests = g.tests.size > 0 ? `: ${plural(g.tests.size, "test")}` : "";
-    return `${what}${g.when ? timesText(g.times, g.when) : ""}${tests}`;
+    return `${what}${g.when ? timesText(g.times, g.when, plain) : ""}${tests}`;
   });
   const [first] = others;
-  if (first) parts.push(others.size > 1 ? `${first} and ${plural(others.size - 1, "more reason")}` : first);
-  return parts.length > 0 ? `${checkId} (${parts.join("; ")})` : checkId;
+  if (first) parts.push(others.length > 1 ? `${first} and ${plural(others.length - 1, "more reason")}` : first);
+  return parts;
+}
+
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** `first`, `second`, … `tenth`, then `11th`. */
+export function ordinal(n: number): string {
+  return ORDINALS[n - 1] ?? `${n}th`;
+}
+
+/** A reason of SonarQube's gate or the diff rules in words: no gate id, no condition key. */
+function reasonInWords(line: string): string {
+  const condition = /^quality gate condition (\S+) failed/.exec(line);
+  if (condition) return withConditionWords(condition[1] as string);
+  const issue = /^new issue \S+ at (.+?):\d+$/.exec(line);
+  if (issue) return `a new issue in ${issue[1]}`;
+  return withConditionWords(line);
+}
+
+/** One time-gate failure as a sentence: `1 test still failed on 29 February 2028`. */
+function failureSentence(what: string, g: FailureGroup): string {
+  const who = g.tests.size > 0 ? plural(g.tests.size, "test") : "The tests";
+  const times = g.when ? timesText(g.times, g.when, true) : "";
+  if (what === "fails today") return `${who} failed today`;
+  if (what === "still fails 100 years ahead") return `${who} still failed 100 years ahead`;
+  if (what === "new failure") return `${who} that passed before the fix failed${times}`;
+  return `${who} still failed${times}`;
+}
+
+const TIME_CHECKS = new Set(["G1", "G2", "G3", "G4"]);
+
+/**
+ * A try a gate turned down, for a reader, without gate ids or condition keys:
+ * `gym-pass (planted sample), breaks on 1 March 2027: our time check turned down the first fix. 1 test still
+ * failed on 29 February 2028.` or `…: SonarQube turned down the second fix (reliability of the new code, and 1 more
+ * reason).`
+ */
+export function turnedDownText(
+  project: string,
+  breakUtc: string,
+  tryNumber: number,
+  failed: readonly { check_id: string; detail: string | null }[],
+  knownTests: readonly string[] = [],
+): string {
+  const who: string[] = [];
+  const reasons: string[] = [];
+  const sentences: string[] = [];
+  const time = failed.filter((g) => TIME_CHECKS.has(g.check_id));
+  if (time.length > 0) who.push("our time check");
+  const merged = new Map<string, FailureGroup>();
+  for (const g of time) {
+    const found = gateFindings(g.check_id, g.detail, knownTests);
+    for (const [what, group] of found.failures) {
+      const into = merged.get(what);
+      if (!into) merged.set(what, group);
+      else {
+        for (const t of group.times) into.times.add(t);
+        for (const t of group.tests) into.tests.add(t);
+      }
+    }
+    reasons.push(...found.others.map(reasonInWords));
+  }
+  for (const [what, g] of merged) sentences.push(failureSentence(what, g));
+  for (const g of failed.filter((x) => !TIME_CHECKS.has(x.check_id))) {
+    who.push(
+      g.check_id === "G7"
+        ? "SonarQube"
+        : g.check_id === "G5"
+          ? "our rules for diffs"
+          : `the check that ${gateName(g.check_id)}`,
+    );
+    reasons.push(...gateFindings(g.check_id, g.detail, knownTests).others.map(reasonInWords));
+  }
+  const [first] = reasons;
+  const more = reasons.length > 1 ? `, and ${plural(reasons.length - 1, "more reason")}` : "";
+  const paren = first ? ` (${first}${more})` : "";
+  const checkers = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)}` : (who[0] ?? "a check");
+  const tail = sentences.map((s) => ` ${s}.`).join("");
+  return `${project}, breaks on ${dayText(breakUtc)}: ${checkers} turned down the ${ordinal(tryNumber)} fix${paren}.${tail}`;
+}
+
+const MOVED = /instant mov|the instant moved/i;
+const MOMENT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z|\b\d{2}:\d{2}:\d{2}\b/g;
+
+/** Why a false alarm was dismissed, in words, and the moments the searches found (for the closed details). */
+export function alarmWords(reason: string | null): { why: string; moments: string[] } {
+  const text = withoutStop(reason ?? "no reason recorded");
+  if (!MOVED.test(text)) return { why: text, moments: [] };
+  const moments = [...text.matchAll(MOMENT)].map((m) => (m[0].includes("T") ? instantText(m[0]) : `${m[0]} UTC`));
+  return { why: "the failing moment moved each time we searched for it, so the date was not the cause", moments };
 }
 
 /** Every test of a target that ever failed, by id. */
@@ -334,42 +552,56 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   const w = shiftWindow(shift);
   const stats = ledger.shiftStats(shiftId);
   const bombs = shiftBombs(ledger, shift);
-  const corrections: string[] = [];
+  const night: string[] = [];
+  const turnedDown: string[] = [];
+  const alarms: FalseAlarmFact[] = [];
   const isPlanted = (target: string) => isPlantedSample(ledger.getTarget(target)?.origin);
   const named = (target: string) => targetText({ target, planted: isPlanted(target) });
+  // A bomb in words: the project and the day, never its id.
+  const bugText = (b: BombRow) => `the bug in ${named(b.target_id)} that breaks on ${dayText(b.break_utc)}`;
 
   const total = w.days * w.targets.length;
   const neverDecided = Math.max(0, total - stats.decided - stats.void);
-  if (neverDecided > 0) corrections.push(`${neverDecided} of ${total} target days were never decided.`);
+  if (neverDecided > 0) {
+    const each = w.targets.length > 1 ? " (each project's days counted apart)" : "";
+    night.push(`${neverDecided} of ${total} days were never checked${each}.`);
+  }
   const perTarget = new Map(w.targets.map((t) => [t, shiftDays(ledger, shift, { target: t })]));
   const voidDays = [...perTarget].flatMap(([t, days]) =>
-    days.filter((d) => d.state === "void" && !d.flaky).map((d) => `${t} ${d.date}`),
+    days.filter((d) => d.state === "void" && !d.flaky).map((d) => `${t} on ${dayText(d.date)}`),
   );
   if (voidDays.length > 0) {
     const shown = voidDays.slice(0, 5).join(", ");
     const more = voidDays.length > 5 ? ` and ${voidDays.length - 5} more` : "";
-    corrections.push(`${plural(voidDays.length, "day")} stayed void, two probes void or timed out: ${shown}${more}.`);
+    night.push(
+      `${plural(voidDays.length, "day")} got no answer, because the tests could not run or timed out twice: ${shown}${more}.`,
+    );
   }
+  const dismissed = bombs.filter((x) => x.status === "dismissed");
   const flaky = new Map<string, Set<string>>();
-  for (const b of bombs.filter((x) => x.status === "dismissed")) {
+  for (const b of dismissed) {
     if (b.dismiss_reason === FLAKY_REASON) {
       const tests = flaky.get(b.target_id) ?? new Set();
       flaky.set(b.target_id, tests);
       for (const t of ledger.testsOfBomb(b.id)) tests.add(t);
     } else {
-      const why = withoutStop(b.dismiss_reason ?? "no reason recorded");
-      corrections.push(`False alarm on ${named(b.target_id)} at ${b.break_utc} dismissed: ${why}.`);
+      const { why, moments } = alarmWords(b.dismiss_reason);
+      alarms.push({
+        text: `A failure on ${named(b.target_id)} at ${breakText(b.break_utc)} was dismissed: ${why}.`,
+        tests: ledger.testsOfBomb(b.id),
+        ...(moments.length > 0 ? { moments } : {}),
+      });
     }
   }
   for (const [target, tests] of flaky) {
-    const why = tests.size === 1 ? `it ${FLAKY_REASON}` : "they pass on re-run";
-    corrections.push(
-      `Flaky on ${named(target)}: ${plural(tests.size, "test")} dismissed because ${why}: ${[...tests].join("; ")}.`,
-    );
+    const them = tests.size === 1 ? "it" : "them";
+    alarms.push({
+      text: `${plural(tests.size, "test")} on ${named(target)} failed once and passed when run again, so we dismissed ${them}.`,
+      tests: [...tests],
+    });
   }
   let tries = 0;
   let g6: string | undefined;
-  let rejected = false;
   for (const b of bombs) {
     const attempts = ledger.attemptsOf(b.id);
     for (const [i, a] of attempts.entries()) {
@@ -378,60 +610,65 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       const failed = gates.filter((g) => g.result === "fail");
       if (failed.length > 0) {
         const known = failedTests(ledger, b.target_id);
-        const why = failed.map((g) => gateSummary(g.check_id, g.detail, known));
-        corrections.push(`Try ${a.number} for ${b.id} was rejected: ${why.join(", ")}.`);
-        rejected = true;
+        turnedDown.push(turnedDownText(named(b.target_id), b.break_utc, a.number, failed, known));
       } else if (a.outcome === "failed" || a.outcome === "error") {
         const what = a.reason && TIRION_LIMIT.test(a.reason) ? "Tirion hit a limit on" : "No fix came from";
-        corrections.push(`${what} try ${a.number} for ${b.id}: ${withoutStop(a.reason ?? a.outcome)}.`);
+        night.push(`${what} try ${a.number} to fix ${bugText(b)}: ${withoutStop(a.reason ?? a.outcome)}.`);
       } else if (a.outcome === "diff" && gates.length === 0) {
         const gate = gateOfTry(ledger, a, attempts[i + 1]);
         const what = gate.broken
-          ? `reached the gate, but the gate could not run, ${gate.broken}`
+          ? `reached the checks, but they could not run, ${gate.broken}`
           : gate.reached
-            ? "reached the gate, but the gate never finished"
-            : "never reached the gate";
-        corrections.push(`Try ${a.number} for ${b.id} ${what}.`);
+            ? "reached the checks, but they never finished"
+            : "never reached the checks";
+        night.push(`Try ${a.number} to fix ${bugText(b)} ${what}.`);
       }
       const six = gates.find((g) => g.check_id === "G6" && g.result === "not_run");
       if (six) g6 = six.detail ?? "not run";
     }
   }
   for (const b of bombs.filter((x) => x.status === "parked")) {
-    if (b.dismiss_reason === BUDGET_USED_UP) corrections.push(`The model budget was used up; ${b.id} was parked.`);
-    else if (b.dismiss_reason === NO_MODEL_KEY) corrections.push(`No model key was set; ${b.id} was parked.`);
+    if (b.dismiss_reason === BUDGET_USED_UP)
+      night.push(`The model budget was used up, so ${bugText(b)} was put aside.`);
+    else if (b.dismiss_reason === NO_MODEL_KEY) night.push(`No model key was set, so ${bugText(b)} was put aside.`);
   }
   for (const b of bombs) {
     const f = falseMerge(ledger, b.id);
     if (!f) continue;
     const logged = mergeLogAt(ledger, shiftId, b.id);
     const line = logged
-      ? `The crew's log line at ${instantText(logged)} that ${b.id} was merged`
-      : `The merge logged for ${b.id}`;
-    corrections.push(
+      ? `The crew's log line at ${instantText(logged)} that ${bugText(b)} was merged`
+      : `The merge logged for ${bugText(b)}`;
+    night.push(
       `${line} is wrong: ${f.pullText} was merged at ${instantText(f.mergedAt)}, before try ${f.tryNumber} started, so the fix is not on main.`,
     );
   }
   const restarts = restartTimes(ledger, shiftId);
-  for (const at of restarts) corrections.push(`The crew restarted at ${instantText(at)}.`);
-  if (g6) corrections.push(`G6 was not run on any try: ${withoutStop(g6)}.`);
-  if (rejected) corrections.push("The full detail of each rejected try is on its bomb page and in the ledger.");
+  for (const at of restarts) night.push(`The crew restarted at ${instantText(at)}.`);
+  if (g6) night.push(`The check that ${gateName("G6")} was not run on any try: ${withoutStop(g6)}.`);
 
-  const merged: MergedFact[] = bombs
-    .filter((b) => b.status === "merged")
-    .map((b) => {
-      const pull = ledger.pullOfBomb(b.id);
-      return {
-        bombId: b.id,
-        target: b.target_id,
-        planted: isPlanted(b.target_id),
-        breakUtc: b.break_utc,
-        tests: ledger.testsOfBomb(b.id),
-        cause: b.root_cause,
-        pullRequest: pull?.url ?? null,
-        pullNumber: pull?.number ?? null,
-      };
-    });
+  const mergedFact = (b: BombRow): MergedFact => {
+    const pull = ledger.pullOfBomb(b.id);
+    return {
+      bombId: b.id,
+      target: b.target_id,
+      planted: isPlanted(b.target_id),
+      breakUtc: b.break_utc,
+      tests: ledger.testsOfBomb(b.id),
+      cause: b.root_cause,
+      pullRequest: pull?.url ?? null,
+      pullNumber: pull?.number ?? null,
+    };
+  };
+  const mergedRows = bombs.filter((b) => b.status === "merged");
+  // Real projects first, planted samples after; the break order kept within each.
+  const merged = mergedRows
+    .filter((b) => !bugStillInProduct(ledger, b.id))
+    .map(mergedFact)
+    .sort((a, b) => Number(a.planted) - Number(b.planted));
+  const mergedNotFixed: MergedNotFixedFact[] = mergedRows
+    .filter((b) => bugStillInProduct(ledger, b.id))
+    .map((b) => ({ ...mergedFact(b), file: b.file }));
   const running = shift.status === "running";
   const needsYou: NeedsYouFact[] = bombs
     .filter((b) => needsReader(b.status, running))
@@ -440,15 +677,26 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       const attempts = ledger.attemptsOf(b.id);
       const last = attempts.at(-1);
       const pullTry = pull ? attempts.find((a) => a.id === pull.attempt_id) : undefined;
+      const falseStep = falseMergeStep(ledger, b.id);
+      const action: NextAction = falseStep
+        ? {
+            title: "Apply the fix by hand",
+            why: `${withoutStop(b.dismiss_reason ?? "the merge the crew logged did not happen")}.`,
+            step: falseStep,
+          }
+        : nextAction(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken, pullTry);
       return {
         bombId: b.id,
         target: b.target_id,
         planted: isPlanted(b.target_id),
         breakUtc: b.break_utc,
         status: b.status,
-        nextStep:
-          falseMergeStep(ledger, b.id) ??
-          nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken, pullTry),
+        title: action.title,
+        why: action.why,
+        ...(action.command ? { command: action.command } : {}),
+        nextStep: action.step,
+        tests: ledger.testsOfBomb(b.id).length,
+        cause: b.root_cause,
         pullRequest: pull?.url ?? null,
         pullNumber: pull?.number ?? null,
       };
@@ -506,13 +754,14 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     restartTimes: restarts,
     repeated: stats.repeated,
     bombs: byStatus,
-    plantedBombs: [...merged, ...open].filter((b) => b.planted).length,
+    plantedBombs: [...merged, ...mergedNotFixed, ...open].filter((b) => b.planted).length,
     tries,
     merged,
+    mergedNotFixed,
     open,
     needsYou,
     inProgress,
-    corrections,
+    wrong: { turnedDown, falseAlarms: { count: dismissed.length, items: alarms }, night },
     weather: { year, months },
     modelSpendUsd: Math.round(ledger.modelSpendUsd() * 10_000) / 10_000,
   };
@@ -642,6 +891,18 @@ export function templateText(facts: ReportFacts): { headline: string; lead: stri
       lead: capWords(`${head}${fix}${cause}`, LEAD_WORDS),
     };
   }
+  const bad = facts.mergedNotFixed?.[0];
+  if (bad) {
+    const tests = plural(bad.tests.length, "test");
+    const pr = bad.pullRequest ? ` in ${pullText(bad.pullRequest)}` : "";
+    return {
+      headline: `Merged, but not fixed: the bug is still in ${targetText(bad)}.`,
+      lead: capWords(
+        `At ${instantText(bad.breakUtc)}, ${tests} of ${targetText(bad)} would start to fail. The fix merged${pr} changed only the test; the bug is still in ${bad.file ?? "the product code"}. A person must fix it.`,
+        LEAD_WORDS,
+      ),
+    };
+  }
   if (facts.open.length > 0) {
     const first = [...facts.open].sort(
       (a, b) => Number(a.planted) - Number(b.planted) || a.breakUtc.localeCompare(b.breakUtc),
@@ -688,6 +949,7 @@ export const EDITOR_INSTRUCTIONS = [
   `- lead: ${LEAD_WORDS} words or fewer, counting every word. Aim for 45. What would have failed, when to the second (UTC), why, and how it was fixed.`,
   "A headline or lead over its limit is thrown away, so count before you answer.",
   "A bomb with `planted: true` sits in our own sample project, put there on purpose. Name a real project's bomb (`planted: false`) before a planted one. Never present a planted bomb as a real project's: when you name one, say it is planted.",
+  "A bomb in `mergedNotFixed` was merged, but its fix changed only tests and the bug is still in product code: never call it fixed.",
   "Tone: dry and exact, with a straight face. No jokes, no exclamation marks, no adjectives of praise.",
   "Every number you write must appear in the facts. Do not compute new numbers, do not round, do not add totals.",
 ].join("\n");
@@ -869,6 +1131,25 @@ const MONTH_SHORT = MONTHS.map((m) => m.slice(0, 3));
 /** The weather marks: one per month, said again in the legend under the strip. */
 export const WEATHER_MARKS = { storm: "☂", falseAlarm: "~", clear: "☀", off: "–" } as const;
 export const WEATHER_LEGEND = "☂ storm (first failing day) · ~ false alarm only · ☀ clear · – not in the window";
+/** The sentence before the weather, on the page and in report.md. */
+export const WEATHER_INTRO =
+  "Each month shows when its tests would first fail if nothing were fixed: a red umbrella means the tests would fail from that day on.";
+
+/** The sections of the paper in their order, and the subheads of What went wrong: the page and report.md use these. */
+export const SECTIONS = {
+  needsYou: "Needs you",
+  fixed: "Fixed overnight",
+  wrong: "What went wrong",
+  weather: "The weather",
+  numbers: "The numbers",
+} as const;
+export const WRONG_HEADS = {
+  mergedNotFixed: "Merged, but the bug is still there",
+  turnedDown: "Fixes we turned down",
+  falseAlarms: "False alarms",
+  night: "The night itself",
+} as const;
+export const PLANTED_NOTE = "A planted test is a bug we put in ourselves, in our own sample project, to test the crew.";
 
 /** One month's mark: `☂ 1` (storm from the 1st), `~`, `☀` or `–`. */
 export function weatherMark(m: WeatherMonth): string {
@@ -888,72 +1169,196 @@ export function linkPulls(text: string): string {
   return text.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g, (url) => `[${pullText(url)}](${url})`);
 }
 
-/** The report as Markdown, in the fixed order of the paper. */
+/**
+ * The summary strip. It adds up: found = fixed + merged but not fixed + waiting for you + still being worked on.
+ * A report saved before a fact existed counts it as 0.
+ */
+export function summaryNumbers(f: ReportFacts): {
+  found: number;
+  fixed: number;
+  mergedNotFixed: number;
+  waiting: number;
+  working: number;
+} {
+  return {
+    found: confirmedAndDismissed(f.bombs).confirmed,
+    fixed: f.merged.length,
+    mergedNotFixed: f.mergedNotFixed?.length ?? 0,
+    waiting: f.needsYou.length,
+    working: f.inProgress?.length ?? 0,
+  };
+}
+
+/**
+ * ` (63 of them answered by a test run already on record)`: a kept day took the answer of a run the ledger already
+ * held at that moment (a search for the exact second, a fix check, a run before a restart or an earlier shift).
+ */
+export function keptText(kept: number): string {
+  return kept > 0
+    ? ` (${count(kept)} of them answered by a test run already on record, for example from pinning down a bug or checking a fix)`
+    : "";
+}
+
+/** `The crew ran the tests of 3 projects on every day up to 30 December 2028.`, or how many days it did. */
+export function coverageLine(f: ReportFacts): string | undefined {
+  const n = f.targets.length;
+  if (n === 0) return undefined;
+  const projects = `${count(n)} ${n === 1 ? "project" : "projects"}`;
+  const until = dayText(f.window.lastDay);
+  const done = f.days.decided + f.days.void;
+  if (done >= f.days.total) return `The crew ran the tests of ${projects} on every day up to ${until}.`;
+  const each = n > 1 ? " (each project's days counted apart)" : "";
+  const sofar = f.status === "running" ? " so far" : "";
+  return `The crew ran the tests of ${projects} on ${count(done)} of ${count(f.days.total)} days up to ${until}${sofar}${each}.`;
+}
+
+/** The numbers table: one fact per row, in plain labels. */
+export function numbersRows(f: ReportFacts): [string, string][] {
+  const s = f.probeSplit;
+  const checks = s && s.timeGate > 0 ? ` (${count(s.timeGate)} to check fixes)` : "";
+  return [
+    ["Days checked", `${count(f.days.decided)} of ${count(f.days.total)}${keptText(f.days.kept ?? 0)}`],
+    ["Test runs", `${count(f.probes)}${checks}`],
+    // A report saved before the split existed does not know.
+    ["Stopped half-way and run again", s ? count(s.interrupted) : "–"],
+    ["Run twice", count(f.repeated)],
+    ["Fixes tried", count(f.tries)],
+    ["Restarts", count(f.restarts)],
+  ];
+}
+
+/**
+ * The line for a report delivered before its shift ended: the words are from then, the facts are read fresh.
+ * Undefined when the words came after the end (or either time is unknown).
+ */
+export function lateNote(
+  deliveredAt: string,
+  endedAt: string | null,
+  time: (iso: string) => string,
+): string | undefined {
+  if (!endedAt || !(Date.parse(deliveredAt) < Date.parse(endedAt))) return undefined;
+  return `The words were written at ${time(deliveredAt)}, before the shift ended. The numbers are the final ones.`;
+}
+
+/** `2 false alarms were dismissed.` */
+export function falseAlarmCount(n: number): string {
+  return n === 1 ? "1 false alarm was dismissed." : `${count(n)} false alarms were dismissed.`;
+}
+
+/** A merge that fixed nothing, in plain words (Markdown links). */
+export function mergedNotFixedText(m: MergedNotFixedFact): string {
+  const pull = m.pullRequest ? ` in ${pullLink(m.pullRequest, m.pullNumber)}` : "";
+  return (
+    `The fix for the bug in ${targetText(m)} that breaks on ${dayText(m.breakUtc)} was merged${pull}, but it only changed the test. ` +
+    `The bug is still in ${m.file ? `\`${m.file}\`` : "the product code"}: a person must fix it (bomb \`${m.bombId}\`).`
+  );
+}
+
+function summaryMarkdown(f: ReportFacts): string[] {
+  const s = summaryNumbers(f);
+  const coverage = coverageLine(f);
+  const parts = [`**${count(s.found)}** date bugs found`, `**${count(s.fixed)}** fixed`];
+  if (s.mergedNotFixed > 0) parts.push(`**${count(s.mergedNotFixed)}** merged but not fixed`);
+  parts.push(`**${count(s.waiting)}** waiting for you`);
+  const out = [...(coverage ? [coverage, ""] : []), parts.join(" · "), ""];
+  if (s.working > 0) out.push(`${count(s.working)} still being worked on by the crew.`, "");
+  return out;
+}
+
+function needsYouMarkdown(f: ReportFacts): string[] {
+  const out = [`## ${SECTIONS.needsYou}`, ""];
+  if (f.needsYou.length === 0) out.push("Nothing needs you.", "");
+  for (const [i, n] of f.needsYou.entries()) {
+    // A report saved before titles existed has only the step.
+    out.push(`${i + 1}. **${n.title ?? linkPulls(n.nextStep)}**`, "");
+    const about = [targetText(n), `breaks on ${breakText(n.breakUtc)}`];
+    if (typeof n.tests === "number") about.push(plural(n.tests, "test"));
+    out.push(`   ${about.join(" · ")}`, "");
+    if (n.cause) out.push(`   ${twoSentences(n.cause)}`, "");
+    if (n.title) out.push(`   ${linkPulls(n.nextStep)}`, "");
+    const pull = n.pullRequest
+      ? `[Open ${n.pullNumber ? `pull request #${n.pullNumber}` : pullText(n.pullRequest)}](${n.pullRequest}) · `
+      : "";
+    out.push(`   ${pull}details: bomb \`${n.bombId}\``, "");
+  }
+  // Absent from a report saved before unfinished bombs were listed.
+  if (f.inProgress?.length) {
+    out.push("Still being worked on by the crew, nothing to do yet:", "");
+    for (const b of f.inProgress) out.push(`- ${targetText(b)} · breaks on ${breakText(b.breakUtc)}`);
+    out.push("");
+  }
+  return out;
+}
+
+function fixedMarkdown(f: ReportFacts): string[] {
+  const out = [`## ${SECTIONS.fixed}`, ""];
+  if (f.merged.length === 0) return [...out, "Nothing was fixed tonight.", ""];
+  out.push("| Project | Breaks on | Tests | Fix | Details |", "| --- | --- | --- | --- | --- |");
+  for (const m of f.merged) {
+    const project = m.planted ? `${m.target} _(planted test)_` : m.target;
+    out.push(
+      `| ${project} | ${breakText(m.breakUtc)} | ${m.tests.length} | ${pullLink(m.pullRequest, m.pullNumber)} | bomb \`${m.bombId}\` |`,
+    );
+  }
+  out.push("");
+  if (f.merged.some((m) => m.planted)) out.push(`_${PLANTED_NOTE}_`, "");
+  return out;
+}
+
+function wrongMarkdown(f: ReportFacts): string[] {
+  const out = [`## ${SECTIONS.wrong}`, ""];
+  const w = f.wrong as WrongFacts | undefined;
+  if (!w) {
+    // A report saved before the groups existed: its corrections as they were.
+    const old = (f as { corrections?: string[] }).corrections ?? [];
+    return [...out, ...(old.length ? [...old.map((c) => `- ${c}`), ""] : ["Nothing went wrong.", ""])];
+  }
+  const group = (head: string, body: string[]) => out.push(`### ${head}`, "", ...body, "");
+  const bad = f.mergedNotFixed ?? [];
+  if (bad.length)
+    group(
+      WRONG_HEADS.mergedNotFixed,
+      bad.map((m) => `- ${mergedNotFixedText(m)}`),
+    );
+  if (w.turnedDown.length) {
+    group(WRONG_HEADS.turnedDown, [
+      ...w.turnedDown.map((t) => `- ${t}`),
+      "",
+      "_The full detail of each try is on its bomb page._",
+    ]);
+  }
+  if (w.falseAlarms.items.length) {
+    const items = w.falseAlarms.items.flatMap((a) => [
+      `- ${a.text}`,
+      ...(a.tests.length ? [`  - Which tests: ${a.tests.join("; ")}`] : []),
+      ...(a.moments?.length ? [`  - Moments found: ${a.moments.join(", then ")}`] : []),
+    ]);
+    group(WRONG_HEADS.falseAlarms, [falseAlarmCount(w.falseAlarms.count), "", ...items]);
+  }
+  if (w.night.length)
+    group(
+      WRONG_HEADS.night,
+      w.night.map((t) => `- ${t}`),
+    );
+  if (out.length === 2) out.push("Nothing went wrong.", "");
+  return out;
+}
+
+/** The report as Markdown, with the sections of the page in the same order. */
 export function reportMarkdown(r: Report): string {
   const f = r.facts;
   const lines: string[] = [];
   lines.push(`# The Postdate`, "", `**${r.masthead}**`, "", `_Delivered ${r.deliveredAt} · shift ${r.shiftId}_`, "");
   lines.push(`## ${r.headline}`, "", linkPulls(r.lead), "");
-  lines.push("## The weather", "", r.weatherLine, "");
+  lines.push(...summaryMarkdown(f), ...needsYouMarkdown(f), ...fixedMarkdown(f), ...wrongMarkdown(f));
+  lines.push(`## ${SECTIONS.weather}`, "", WEATHER_INTRO, "", r.weatherLine, "");
   lines.push(`| ${MONTH_SHORT.join(" | ")} |`, `|${MONTH_SHORT.map(() => " --- |").join("")}`);
   lines.push(`| ${f.weather.months.map(weatherMark).join(" | ")} |`, "", `_${WEATHER_LEGEND}_`, "");
-  lines.push("## Fixed overnight", "");
-  if (f.merged.length === 0) lines.push("Nothing was merged tonight.", "");
-  else {
-    lines.push("| Target | Break instant | Pull request |", "| --- | --- | --- |");
-    for (const m of f.merged)
-      lines.push(`| ${targetText(m)} | ${m.breakUtc} | ${pullLink(m.pullRequest, m.pullNumber)} |`);
-    lines.push("");
-  }
-  lines.push("## Needs you", "");
-  if (f.needsYou.length === 0) lines.push("Nothing needs you.", "");
-  else {
-    for (const n of f.needsYou) {
-      const link = n.pullRequest ? ` (${pullLink(n.pullRequest, n.pullNumber)})` : "";
-      lines.push(`- **${n.bombId}** · ${targetText(n)} · \`${n.breakUtc}\`: ${linkPulls(n.nextStep)}${link}`);
-    }
-    lines.push("");
-  }
-  // Absent from a report saved before unfinished bombs were listed.
-  if (f.inProgress?.length) {
-    lines.push("Still being worked on by the crew, nothing to do yet:", "");
-    for (const b of f.inProgress) lines.push(`- **${b.bombId}** · ${targetText(b)} · \`${b.breakUtc}\``);
-    lines.push("");
-  }
-  lines.push("## Corrections", "");
-  if (f.corrections.length === 0) lines.push("Nothing to correct.", "");
-  else lines.push(...f.corrections.map((c) => `- ${c}`), "");
-  lines.push("## The numbers", "", numbersLine(f), "", `_${r.writerNote}_`, "");
+  lines.push(`## ${SECTIONS.numbers}`, "", "| What | Number |", "| --- | --- |");
+  lines.push(...numbersRows(f).map(([k, v]) => `| ${k} | ${v} |`), "", `_${r.writerNote}_`, "");
+  const late = lateNote(r.deliveredAt, f.endedAt, (iso) => `${iso.slice(11, 16)} UTC`);
+  if (late) lines.push(late, "");
   return lines.join("\n");
-}
-
-/** `40 probes finished (30 sweep and pinning, 10 time gate), 2 interrupted`. */
-function probesText(f: ReportFacts): string {
-  const s = f.probeSplit;
-  // A report saved before the split existed.
-  if (!s) return `${plural(f.probes, "probe")} finished`;
-  return (
-    `${plural(f.probes, "probe")} finished (${count(s.sweepAndPinning)} sweep and pinning, ${count(s.timeGate)} time gate), ` +
-    `${count(s.interrupted)} interrupted`
-  );
-}
-
-/**
- * `375 of 375 days decided (32 run tonight, 343 kept from earlier) · 40 probes finished (…) · …`: a shift
- * that resumed over kept days does not read as if nothing ran.
- */
-export function numbersLine(f: ReportFacts): string {
-  const bombs = confirmedAndDismissed(f.bombs).confirmed;
-  const planted = f.plantedBombs ? ` (${count(f.plantedBombs)} on planted samples)` : "";
-  const kept = f.days.kept ?? 0;
-  const split = kept > 0 ? ` (${count(f.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
-  const alarms = f.days.falseAlarm ? ` · ${plural(f.days.falseAlarm, "false-alarm day")}` : "";
-  return (
-    `${count(f.days.decided)} of ${plural(f.days.total, "day")} decided${split} · ` +
-    `${probesText(f)}${alarms} · ` +
-    `${plural(bombs, "bomb")}${planted} · ${plural(f.tries, "try", "tries")} · ${plural(f.restarts, "restart")} · ` +
-    `${count(f.repeated)} repeated probes`
-  );
 }
 
 // ---------------------------------------------------------------- files

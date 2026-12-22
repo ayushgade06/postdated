@@ -24,7 +24,7 @@ import {
   worstState,
 } from "../src/api.js";
 import { type BombRow, FLAKY_REASON } from "../src/ledger.js";
-import { numbersLine, reportFacts } from "../src/report.js";
+import { reportFacts, reportMarkdown, summaryNumbers } from "../src/report.js";
 import { HOST, isPagePath, type LockServer, type ServerApi, startServer, staticFile } from "../src/server.js";
 import {
   DIFF,
@@ -157,7 +157,31 @@ describe("the read-only API", () => {
     expect(shiftBombNumbers(f.ledger, SHIFT)).toEqual({ confirmed: 3, dismissed: 2 });
     const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
     expect(web.tonightNumbers(detail, bombs).confirmed).toBe(3);
-    expect(numbersLine(reportFacts(f.ledger, SHIFT, "model"))).toContain(" · 3 bombs (3 on planted samples) · ");
+    expect(summaryNumbers(reportFacts(f.ledger, SHIFT, "model")).found).toBe(3);
+    const report = (await get(`/api/shifts/${SHIFT}/report`)).body;
+    expect(web.summaryNumbers(report.facts).found).toBe(3);
+  });
+
+  it("lists a merge whose fix changed only tests as merged, never as fixed, in the bombs, the bomb and the report", async () => {
+    const { get, f } = await serve();
+    const id = f.ids.merged;
+    expect((await get(`/api/bombs/${id}`)).body.bugStillInProduct).toBe(false);
+    f.ledger.updateBomb(id, { in_test: 0, file: "src/pass.js" }, "2026-12-28T07:00:00.000Z");
+    const bombs = (await get(`/api/shifts/${SHIFT}/bombs`)).body;
+    expect(bombs.find((b: Json) => b.id === id)).toMatchObject({ status: "merged", bugStillInProduct: true });
+    const bomb = (await get(`/api/bombs/${id}`)).body;
+    expect(bomb).toMatchObject({ status: "merged", bugStillInProduct: true, file: "src/pass.js" });
+    const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
+    expect(web.statusSentence(bomb)).toBe(
+      "Merged, but not fixed: the fix changed only tests, and the bug is still in the product code.",
+    );
+    const report = (await get(`/api/shifts/${SHIFT}/report`)).body;
+    expect(report.facts.merged).toEqual([]);
+    expect(report.facts.mergedNotFixed.map((m: Json) => m.bombId)).toEqual([id]);
+    expect(reportMarkdown(report)).toContain("## Fixed overnight\n\nNothing was fixed tonight.");
+    // A false merge is not a merge at all: the rule leaves it out.
+    forgeOldMerge(f);
+    expect((await get(`/api/bombs/${id}`)).body.bugStillInProduct).toBe(false);
   });
 
   it("shows a false merge as left for a person in every answer, and keeps a true merge merged", async () => {
@@ -267,11 +291,13 @@ describe("the read-only API", () => {
     expect(bomb.tries).toHaveLength(2);
     expect(bomb.tries[0].gates.find((g: { id: string }) => g.id === "G3")).toEqual({
       id: "G3",
+      name: "no new failure on risky days",
       result: "FAILED",
       detail: "still fails at 2027-03-14T12:00:00Z",
     });
     expect(bomb.tries[0].gates.find((g: { id: string }) => g.id === "G4")).toEqual({
       id: "G4",
+      name: "still passes 100 years ahead",
       result: "NOT RUN",
       detail: "not reached",
     });
@@ -297,7 +323,7 @@ describe("the read-only API", () => {
     expect(json.body).toMatchObject({ masthead: "Friday 1 January 2027", shiftId: SHIFT, writer: "template" });
     const md = await get(`/api/shifts/${SHIFT}/report?format=md`);
     expect(md.type).toContain("text/markdown");
-    expect(md.body).toContain("## Corrections");
+    expect(md.body).toContain("## What went wrong");
     expect((await get(`/api/shifts/${SHIFT}/report?format=pdf`)).body.error.message).toContain(
       "format must be json or md",
     );
