@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { Target } from "../src/config.js";
 import { prepareWorktree, resetWorktree } from "../src/fixer.js";
+import { pushTry } from "../src/forge.js";
 import {
   clearStaleLocks,
   GitError,
@@ -14,11 +16,20 @@ import {
   STALE_LOCK_MS,
   tryGit,
 } from "../src/gitlock.js";
+import { openLedger } from "../src/ledger.js";
 import { realSpawn } from "../src/probe.js";
+import { syncBombsFile } from "../src/sonar.js";
 import type { RunFn } from "../src/targets.js";
 import { makeMirror } from "./git-mirror.js";
 
 const run: RunFn = (command, args, options) => realSpawn(command, args, options).done;
+
+beforeAll(() => {
+  for (const who of ["AUTHOR", "COMMITTER"]) {
+    process.env[`GIT_${who}_NAME`] ??= "pd";
+    process.env[`GIT_${who}_EMAIL`] ??= "pd@example.com";
+  }
+});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -107,6 +118,38 @@ describe("git locks", () => {
     await running;
     await clearStaleLocks(w.tree);
     expect(existsSync(w.shared)).toBe(false);
+  }, 60_000);
+
+  it("clears stale locks for the forge's push and the report sync too", async () => {
+    const w = await worktree();
+    const removed: string[] = [];
+    const onLock = (p: string) => removed.push(p);
+    const diffPath = join(w.tree, "..", "b1.diff");
+    writeFileSync(
+      diffPath,
+      "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+x\n",
+    );
+    lock(w.own, OLD);
+    expect((await pushTry({ run, tree: w.tree, bombId: "b1", number: 1, summary: "s", diffPath, onLock })).pushed).toBe(
+      true,
+    );
+    expect(removed).toEqual([w.own]);
+
+    const ledger = openLedger(":memory:");
+    try {
+      const workDir = join(w.repo, "..", "..");
+      const target = { id: "gym" } as Target;
+      const url = execFileSync("git", ["-C", w.repo, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
+      execFileSync("git", ["-C", url, "config", "receive.denyCurrentBranch", "updateInstead"]);
+      const sync = () => syncBombsFile({ run, ledger, target, workDir, url, onLock });
+      expect((await sync()).kind).toBe("pushed");
+      const main = indexLocks(join(workDir, "gym", "main"))[0] as string;
+      lock(main, OLD);
+      expect((await sync()).kind).toBe("unchanged");
+      expect(removed).toEqual([w.own, main]);
+    } finally {
+      ledger.close();
+    }
   }, 60_000);
 
   it("runs the calls on one folder one after the other, also after a failure", async () => {

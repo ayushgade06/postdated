@@ -320,6 +320,7 @@ export async function publishTry(
     number: attempt.number,
     summary: finding ? findingText(finding) : "tests fail from a fixed instant",
     diffPath: attempt.diff_path as string,
+    onLock,
   });
   const body = bodyOf(s, bomb, attempt);
   const pull = await openPull(s.run, { repo, bombId: bomb.id, title: pullTitle(bomb.id, bomb.break_utc), body });
@@ -450,6 +451,7 @@ export async function syncReport(s: ChainServices, target: Target): Promise<void
       target,
       workDir: s.workDir,
       url: (s.url ?? mirrorUrl)(target.mirrorRepo),
+      onLock: lockNote(s, "gatekeeper", { targetId: target.id }),
     });
     s.ledger.addEvent({
       shiftId: s.shiftId,

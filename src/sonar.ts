@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Target } from "./config.js";
+import { git, type OnLockRemoved, tryGit } from "./gitlock.js";
 import type { BombRow, BombStatus, Ledger } from "./ledger.js";
 import type { RunFn } from "./targets.js";
 
@@ -86,12 +87,6 @@ export function bombsReport(ledger: Ledger, targetId: string): { report: BombsRe
   return { report, unplaced };
 }
 
-async function git(run: RunFn, cwd: string, args: string[]): Promise<string> {
-  const r = await run("git", ["-C", cwd, ...args]);
-  if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}`);
-  return r.stdout;
-}
-
 export interface SyncInput {
   run: RunFn;
   ledger: Ledger;
@@ -99,6 +94,8 @@ export interface SyncInput {
   workDir: string;
   /** The mirror's clone URL. */
   url: string;
+  /** Told of each stale git lock that was removed. */
+  onLock?: OnLockRemoved;
 }
 
 export type SyncOutcome = { kind: "unchanged" | "pushed"; unplaced: string[] };
@@ -114,26 +111,27 @@ export async function syncBombsFile(i: SyncInput): Promise<SyncOutcome> {
   mkdirSync(home, { recursive: true });
   const { report, unplaced } = bombsReport(i.ledger, i.target.id);
   const text = `${JSON.stringify(report, null, 2)}\n`;
-  const exists = await i.run("git", ["-C", repo, "rev-parse", "--git-dir"]);
-  if (exists.code === 0) await git(i.run, repo, ["fetch", "--prune", "origin"]);
-  else await git(i.run, home, ["clone", "--quiet", i.url, repo]);
-  const hasTree = await i.run("git", ["-C", tree, "rev-parse", "--git-dir"]);
+  const exists = await tryGit(i.run, repo, ["rev-parse", "--git-dir"], i.onLock);
+  if (exists.code === 0) await git(i.run, repo, ["fetch", "--prune", "origin"], i.onLock);
+  else await git(i.run, home, ["clone", "--quiet", i.url, repo], i.onLock);
+  const hasTree = await tryGit(i.run, tree, ["rev-parse", "--git-dir"], i.onLock);
   if (hasTree.code !== 0) {
-    await git(i.run, repo, ["worktree", "prune"]);
-    await git(i.run, repo, ["worktree", "add", "--force", "--detach", tree, "origin/main"]);
+    await git(i.run, repo, ["worktree", "prune"], i.onLock);
+    await git(i.run, repo, ["worktree", "add", "--force", "--detach", tree, "origin/main"], i.onLock);
   }
+  const inTree = (args: string[]) => git(i.run, tree, args, i.onLock);
   for (let round = 0; round < 2; round++) {
-    if (round > 0) await git(i.run, tree, ["fetch", "--prune", "origin"]);
-    await git(i.run, tree, ["reset", "--hard", "--quiet", "origin/main"]);
+    if (round > 0) await inTree(["fetch", "--prune", "origin"]);
+    await inTree(["reset", "--hard", "--quiet", "origin/main"]);
     const file = join(tree, BOMBS_FILE);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
-    if ((await git(i.run, tree, ["status", "--porcelain", "--", BOMBS_FILE])).trim() === "") {
+    if ((await inTree(["status", "--porcelain", "--", BOMBS_FILE])).trim() === "") {
       return { kind: "unchanged", unplaced };
     }
-    await git(i.run, tree, ["add", "--", BOMBS_FILE]);
-    await git(i.run, tree, ["commit", "--quiet", "-m", SYNC_MESSAGE]);
-    const pushed = await i.run("git", ["-C", tree, "push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    await inTree(["add", "--", BOMBS_FILE]);
+    await inTree(["commit", "--quiet", "-m", SYNC_MESSAGE]);
+    const pushed = await tryGit(i.run, tree, ["push", "--quiet", "origin", "HEAD:refs/heads/main"], i.onLock);
     if (pushed.code === 0) return { kind: "pushed", unplaced };
   }
   throw new Error("git push of the time-bomb report was rejected twice");

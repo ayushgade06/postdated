@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { git, type OnLockRemoved, tryGit } from "./gitlock.js";
 import type { RunFn } from "./targets.js";
 import type { GateCheck } from "./timegate.js";
 
@@ -13,13 +14,6 @@ export function branchOf(bombId: string): string {
 /** The trailer that ties a commit to one try, so a push replayed after a crash is recognised. */
 export function tryTrailer(bombId: string, number: number): string {
   return `Postdated-Try: ${bombId}-${number}`;
-}
-
-async function git(run: RunFn, cwd: string, args: string[]): Promise<string> {
-  const r = await run("git", ["-C", cwd, ...args]);
-  if (r.code !== 0)
-    throw new ForgeError(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}`);
-  return r.stdout;
 }
 
 async function gh(run: RunFn, args: string[], input?: string): Promise<string> {
@@ -41,6 +35,8 @@ export interface PushInput {
   summary: string;
   /** The try's patch against the mirror's `main`. */
   diffPath: string;
+  /** Told of each stale git lock that was removed. */
+  onLock?: OnLockRemoved;
 }
 
 /**
@@ -50,33 +46,26 @@ export interface PushInput {
 export async function pushTry(p: PushInput): Promise<{ sha: string; pushed: boolean }> {
   const branch = branchOf(p.bombId);
   const trailer = tryTrailer(p.bombId, p.number);
-  await git(p.run, p.tree, ["fetch", "--prune", "origin"]);
-  const remote = await p.run("git", [
-    "-C",
+  const inTree = (args: string[]) => git(p.run, p.tree, args, p.onLock);
+  await inTree(["fetch", "--prune", "origin"]);
+  const remote = await tryGit(
+    p.run,
     p.tree,
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    `refs/remotes/origin/${branch}`,
-  ]);
+    ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],
+    p.onLock,
+  );
   if (remote.code === 0) {
     const sha = remote.stdout.trim();
-    const message = await git(p.run, p.tree, ["log", "-1", "--format=%B", sha]);
+    const message = await inTree(["log", "-1", "--format=%B", sha]);
     if (message.includes(trailer)) return { sha, pushed: false };
   }
-  await git(p.run, p.tree, ["reset", "--hard", "--quiet", "origin/main"]);
-  await git(p.run, p.tree, ["clean", "-fdxq"]);
-  await git(p.run, p.tree, ["apply", "--whitespace=nowarn", p.diffPath]);
-  await git(p.run, p.tree, ["add", "--all"]);
-  await git(p.run, p.tree, ["commit", "--quiet", "-m", `Fix time bomb ${p.bombId}: ${p.summary}`, "-m", trailer]);
-  const sha = (await git(p.run, p.tree, ["rev-parse", "HEAD"])).trim();
-  await git(p.run, p.tree, [
-    "push",
-    "--quiet",
-    `--force-with-lease=refs/heads/${branch}`,
-    "origin",
-    `HEAD:refs/heads/${branch}`,
-  ]);
+  await inTree(["reset", "--hard", "--quiet", "origin/main"]);
+  await inTree(["clean", "-fdxq"]);
+  await inTree(["apply", "--whitespace=nowarn", p.diffPath]);
+  await inTree(["add", "--all"]);
+  await inTree(["commit", "--quiet", "-m", `Fix time bomb ${p.bombId}: ${p.summary}`, "-m", trailer]);
+  const sha = (await inTree(["rev-parse", "HEAD"])).trim();
+  await inTree(["push", "--quiet", `--force-with-lease=refs/heads/${branch}`, "origin", `HEAD:refs/heads/${branch}`]);
   return { sha, pushed: true };
 }
 
