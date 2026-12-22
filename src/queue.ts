@@ -92,7 +92,8 @@ export interface Queue {
   lease(workerId: string, kind: string): LeasedWork | undefined;
   renew(leaseId: string): void;
   complete(leaseId: string, result?: Record<string, string | number | boolean>): void;
-  fail(leaseId: string, error: string, retryInMs?: number): void;
+  /** Fails one attempt; the returned job is `queued` again, or `dead` when that was its last. */
+  fail(leaseId: string, error: string, retryInMs?: number): WorkQueueItem;
   discard(leaseId: string, reason: string): void;
   defer(leaseId: string, reason: string, retryInMs?: number): void;
   /** Puts back every lease held by a crew that no longer runs (the port lock proves it). Returns how many. */
@@ -161,9 +162,8 @@ export function openQueue(o: QueueOptions): Queue {
     complete: (leaseId, result) => {
       raw.complete(leaseId, result ? { result } : {});
     },
-    fail: (leaseId, error, retryInMs) => {
-      raw.fail(leaseId, error, { retryable: true, ...(retryInMs === undefined ? {} : { retryInMs }) });
-    },
+    fail: (leaseId, error, retryInMs) =>
+      raw.fail(leaseId, error, { retryable: true, ...(retryInMs === undefined ? {} : { retryInMs }) }),
     discard: (leaseId, reason) => {
       raw.fail(leaseId, reason, { retryable: false });
     },

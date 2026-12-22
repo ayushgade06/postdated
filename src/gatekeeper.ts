@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDays, DEFAULT_WINDOW_DAYS } from "./calendar.js";
-import { type ChainServices, failuresOf, findingOf, findingText, fixKey, type StepLease } from "./chain.js";
+import { type ChainServices, failuresOf, findingOf, findingText, fixKey, lockNote, type StepLease } from "./chain.js";
 import type { Target } from "./config.js";
 import { mirrorUrl, prepareWorktree, resetWorktree } from "./fixer.js";
 import {
@@ -12,9 +12,11 @@ import {
   type Pull,
   pullBody,
   pullTitle,
+  pushedSha,
   pushTry,
   viewPull,
 } from "./forge.js";
+import { GitLockError, isLockFailure, tryGit } from "./gitlock.js";
 import type { AttemptRow, BombRow, GateRow } from "./ledger.js";
 import { plural } from "./nightlog.js";
 import type { ProbeRequest, ProbeResult } from "./probe.js";
@@ -80,16 +82,27 @@ export function shiftWindow(s: ChainServices, shiftId: string): { from: string; 
   return { from, to: addDays(from, days - 1) };
 }
 
+/** Who a gate that could not run is held against; a locked worktree is its own bomb's problem. */
+function blameOf(error: unknown): GateBlame {
+  if (error instanceof GateBroken) return error.blame;
+  return error instanceof GitLockError ? "bomb" : "outside";
+}
+
 /** The bomb's worktree, fetched and holding exactly the try's patch on top of the mirror's `main`. */
 async function worktreeWithTry(s: ChainServices, target: Target, bomb: BombRow, attempt: AttemptRow): Promise<string> {
-  const tree = await prepareWorktree(s.run, {
-    workDir: s.workDir,
-    targetId: target.id,
-    bombId: bomb.id,
-    url: (s.url ?? mirrorUrl)(target.mirrorRepo as string),
-  });
-  await resetWorktree(s.run, tree);
-  const applied = await s.run("git", ["-C", tree, "apply", "--whitespace=nowarn", attempt.diff_path as string]);
+  const onLock = lockNote(s, "gatekeeper", { targetId: target.id, bombId: bomb.id });
+  const tree = await prepareWorktree(
+    s.run,
+    {
+      workDir: s.workDir,
+      targetId: target.id,
+      bombId: bomb.id,
+      url: (s.url ?? mirrorUrl)(target.mirrorRepo as string),
+    },
+    onLock,
+  );
+  await resetWorktree(s.run, tree, onLock);
+  const applied = await tryGit(s.run, tree, ["apply", "--whitespace=nowarn", attempt.diff_path as string], onLock);
   if (applied.code !== 0)
     throw new GateBroken(`the try's patch no longer applies: ${applied.stderr.trim().split("\n")[0]}`, "bomb");
   return tree;
@@ -218,7 +231,7 @@ export async function gateTry(s: ChainServices, bomb: BombRow, attempt: AttemptR
     return { kind: "passed" };
   } catch (error) {
     const reason = (error as Error).message;
-    const blame: GateBlame = error instanceof GateBroken ? error.blame : "outside";
+    const blame = blameOf(error);
     noteGateMachinery(s, bomb, { reason, blame });
     return { kind: "broken", reason, blame };
   }
@@ -294,12 +307,12 @@ export async function publishTry(
   const target = targetOf(s, bomb);
   const repo = target.mirrorRepo;
   if (!repo) throw new Error(`${target.id} has no mirrorRepo`);
-  const tree = await prepareWorktree(s.run, {
-    workDir: s.workDir,
-    targetId: target.id,
-    bombId: bomb.id,
-    url: (s.url ?? mirrorUrl)(repo),
-  });
+  const onLock = lockNote(s, "gatekeeper", { targetId: target.id, bombId: bomb.id });
+  const tree = await prepareWorktree(
+    s.run,
+    { workDir: s.workDir, targetId: target.id, bombId: bomb.id, url: (s.url ?? mirrorUrl)(repo) },
+    onLock,
+  );
   const finding = findingOf(bomb);
   const { sha } = await pushTry({
     run: s.run,
@@ -308,9 +321,16 @@ export async function publishTry(
     number: attempt.number,
     summary: finding ? findingText(finding) : "tests fail from a fixed instant",
     diffPath: attempt.diff_path as string,
+    onLock,
   });
   const body = bodyOf(s, bomb, attempt);
-  const pull = await openPull(s.run, { repo, bombId: bomb.id, title: pullTitle(bomb.id, bomb.break_utc), body });
+  const pull = await openPull(s.run, {
+    repo,
+    bombId: bomb.id,
+    title: pullTitle(bomb.id, bomb.break_utc),
+    body,
+    head: { run: s.run, sha, tree, onLock },
+  });
   let mergedAt: string | null = null;
   if (pull.state === "MERGED") mergedAt = (await viewPull(s.run, repo, pull.number)).mergedAt ?? null;
   s.ledger.savePull({
@@ -348,7 +368,26 @@ function recordG7(s: ChainServices, attempt: AttemptRow, result: GateCheck["resu
   s.ledger.recordGate({ attempt_id: attempt.id, check_id: "G7", result, detail: detail || null, finished_at: at(s) });
 }
 
-/** One look at G7. After `GATE_WAIT_MS` without an analysis the gate is not reached: the bomb goes back to `fixing`. */
+/** The try's worktree and its commit on the mirror's branch (undefined when the branch holds another). */
+async function tryHead(s: ChainServices, target: Target, bomb: BombRow, attempt: AttemptRow) {
+  const onLock = lockNote(s, "gatekeeper", { targetId: target.id, bombId: bomb.id });
+  const tree = await prepareWorktree(
+    s.run,
+    {
+      workDir: s.workDir,
+      targetId: target.id,
+      bombId: bomb.id,
+      url: (s.url ?? mirrorUrl)(target.mirrorRepo as string),
+    },
+    onLock,
+  );
+  const sha = await pushedSha(s.run, tree, bomb.id, attempt.number, onLock);
+  return { tree, onLock, sha };
+}
+
+/**
+ * One look at G7, for this try's pull request and this try's pushed commit only: an older pull request of the
+ * branch, or an analysis of another commit, never counts. After `GATE_WAIT_MS` without an analysis the gate is not reached: the bomb goes back to `fixing`. */
 export async function sonarTry(
   s: ChainServices,
   bomb: BombRow,
@@ -358,18 +397,24 @@ export async function sonarTry(
   const target = targetOf(s, bomb);
   const sonar = gating(s).sonar;
   const pull = s.ledger.pullOfBomb(bomb.id);
-  if (!pull || !target.mirrorRepo) return { kind: "none", reason: "no pull request" };
+  if (!pull || pull.attempt_id !== attempt.id || !target.mirrorRepo) {
+    return { kind: "none", reason: "no pull request of this try" };
+  }
   if (!sonar || !target.sonarKey) {
     const reason = !sonar ? "no SONAR_TOKEN" : `${target.id} has no sonarKey`;
     recordG7(s, attempt, "not_run", reason);
     return { kind: "none", reason };
   }
-  const view = await viewPull(s.run, target.mirrorRepo, pull.number);
+  const { sha } = await tryHead(s, target, bomb, attempt);
   let gate: Awaited<ReturnType<typeof pullRequestGate>>;
-  try {
-    gate = await pullRequestGate(sonar, target.sonarKey, pull.number, view.headRefOid ?? "");
-  } catch (error) {
-    gate = { kind: "pending", reason: (error as Error).message };
+  if (!sha) {
+    gate = { kind: "pending", reason: `the branch no longer holds try ${attempt.number}` };
+  } else {
+    try {
+      gate = await pullRequestGate(sonar, target.sonarKey, pull.number, sha);
+    } catch (error) {
+      gate = { kind: "pending", reason: (error as Error).message };
+    }
   }
   if (gate.kind === "pending") {
     if (s.now() - since < GATE_WAIT_MS) return gate;
@@ -421,7 +466,9 @@ export async function mergeTry(s: ChainServices, bomb: BombRow, attempt: Attempt
     return { kind: "needs_human", url: pull.url, reason };
   }
   if (mergingStopped(s)) return { kind: "stopped", url: pull.url };
-  const { mergedAt } = await mergePull(s.run, repo, pull.number);
+  const { tree, onLock, sha } = await tryHead(s, target, bomb, attempt);
+  if (!sha) throw new Error(`the branch of ${bomb.id} no longer holds try ${attempt.number}`);
+  const { mergedAt } = await mergePull(s.run, repo, pull.number, { run: s.run, sha, tree, onLock });
   s.ledger.savePull({ ...pull, attempt_id: attempt.id, state: "MERGED", merged_at: mergedAt });
   s.ledger.updateBomb(bomb.id, { status: "merged" }, at(s));
   await syncReport(s, target);
@@ -438,6 +485,7 @@ export async function syncReport(s: ChainServices, target: Target): Promise<void
       target,
       workDir: s.workDir,
       url: (s.url ?? mirrorUrl)(target.mirrorRepo),
+      onLock: lockNote(s, "gatekeeper", { targetId: target.id }),
     });
     s.ledger.addEvent({
       shiftId: s.shiftId,
@@ -478,22 +526,24 @@ async function gateStep(s: ChainServices, p: Step<"gate">, l: StepLease): Promis
   const out = await gateTry(s, bomb, attempt);
   if (out.kind === "broken") {
     const own = out.blame === "bomb" ? ownGateFailures(s, bomb.id) : 0;
+    const cause = isLockFailure(out.reason) ? "its locked worktree" : "its fix";
     if (own >= GATE_BROKEN_LIMIT) {
-      const reason = `the gate could not run ${plural(own, "time")} because of its fix: ${out.reason}`;
+      const reason = `the gate could not run ${plural(own, "time")} because of ${cause}: ${out.reason}`;
       s.ledger.updateBomb(bomb.id, { status: "needs_human", dismiss_reason: reason.slice(0, 1_000) }, at(s));
       s.say("gatekeeper", `${bomb.id}: ${reason}; left for a person`, "bomb.needs_human", { bombId: bomb.id });
       l.crew.complete(l.leaseId, { needsHuman: true });
       return "needs human";
     }
     const waitMs = gateRetryMs(s, bomb.id);
-    const whose = out.blame === "bomb" ? `its fix, ${own} of ${GATE_BROKEN_LIMIT}` : "outside the bomb";
+    // The last attempt: no retry to announce, the crew gives the job up and says so.
+    if (l.crew.fail(l.leaseId, out.reason, waitMs).state === "dead") return "broken";
+    const whose = out.blame === "bomb" ? `${cause}, ${own} of ${GATE_BROKEN_LIMIT}` : "outside the bomb";
     s.say(
       "gatekeeper",
       `${bomb.id} try ${p.try}: the gate could not run (${whose}: ${out.reason}); tried again in ${waitMs / 60_000} minutes`,
       "gate.retry",
       { bombId: bomb.id, blame: out.blame },
     );
-    l.crew.fail(l.leaseId, out.reason, waitMs);
     return "broken";
   }
   if (out.kind === "rejected") {

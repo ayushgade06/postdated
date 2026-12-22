@@ -22,6 +22,7 @@ import {
   type Supervised,
 } from "./fixer.js";
 import { type GatingServices, runGateStep, syncReport } from "./gatekeeper.js";
+import type { OnLockRemoved } from "./gitlock.js";
 import type { BombRow, Ledger } from "./ledger.js";
 import type { Who } from "./nightlog.js";
 import { plural } from "./nightlog.js";
@@ -61,17 +62,35 @@ function at(s: ChainServices): string {
   return new Date(s.now()).toISOString();
 }
 
+/** Logs each stale git lock removed for a bomb (or for a target's report), as one line and a `git.unlock` event. */
+export function lockNote(
+  s: Pick<ChainServices, "say">,
+  who: "fixer" | "gatekeeper",
+  about: { targetId: string; bombId?: string },
+): OnLockRemoved {
+  return (path) =>
+    s.say(who, `removed a git lock left behind on ${about.bombId ?? about.targetId}: ${path}`, "git.unlock", {
+      ...about,
+      path,
+    });
+}
+
 /** The source the Detective reads: the mirror at origin/main when there is one, else a local origin. */
 async function sourceDir(s: ChainServices, target: Target, bomb: BombRow): Promise<string | undefined> {
   if (target.mirrorRepo) {
+    const onLock = lockNote(s, "fixer", { targetId: target.id, bombId: bomb.id });
     try {
-      const tree = await prepareWorktree(s.run, {
-        workDir: s.workDir,
-        targetId: target.id,
-        bombId: bomb.id,
-        url: (s.url ?? mirrorUrl)(target.mirrorRepo),
-      });
-      await resetWorktree(s.run, tree);
+      const tree = await prepareWorktree(
+        s.run,
+        {
+          workDir: s.workDir,
+          targetId: target.id,
+          bombId: bomb.id,
+          url: (s.url ?? mirrorUrl)(target.mirrorRepo),
+        },
+        onLock,
+      );
+      await resetWorktree(s.run, tree, onLock);
       return tree;
     } catch (error) {
       s.say(
@@ -179,6 +198,7 @@ export async function fixBomb(s: ChainServices, bomb: BombRow, number: number): 
     env: s.env,
     now: s.now,
     randomId: s.randomId,
+    onLock: lockNote(s, "fixer", { targetId: target.id, bombId: bomb.id }),
     ...(s.url ? { url: s.url } : {}),
   };
   const outcome = await fixTry(

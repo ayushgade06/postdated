@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigError } from "../src/config.js";
 import { homeLabel, isOurProbeGroup, newShiftId, parseExcluded, shiftEnd, sweepJobs } from "../src/crew.js";
 import { probeKey } from "../src/ledger.js";
@@ -401,6 +401,39 @@ describe("the end of a shift", () => {
     expect(s.decided).toBeLessThan(30);
     expect(s.interrupted).toBe(0);
     expect(logLines(w.nightLog(outcome.shiftId as string)).at(-1)).toContain("finished (end of shift)");
+  });
+
+  it("keeps the heartbeat going while targets are prepared, with no gap over heartbeatMs", async () => {
+    const w = world();
+    const prepare = w.deps.prepare;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      // Two targets, 12 minutes each, neither a whole number of heartbeats.
+      w.deps.prepare = async (...args) => {
+        for (let minute = 0; minute < 12; minute++) {
+          w.clock.t += 60_000;
+          await vi.advanceTimersByTimeAsync(w.deps.timings.tickMs);
+        }
+        return prepare(...args);
+      };
+      const outcome = await w.shift({ hours: 1, days: 1, untilDone: false });
+      const id = outcome.shiftId as string;
+      const beats = (
+        w.ledger.db.prepare("SELECT at FROM events WHERE shift_id = ? AND kind = 'heartbeat' ORDER BY id").all(id) as {
+          at: string;
+        }[]
+      ).map((e) => Date.parse(e.at));
+      const { heartbeatMs } = w.deps.timings;
+      expect(beats.slice(0, 5)).toEqual([0, 1, 2, 3, 4].map((n) => START + n * heartbeatMs));
+      const gaps = beats.slice(1).map((at, i) => at - (beats[i] as number));
+      expect(Math.max(...gaps.slice(0, 4))).toBeLessThanOrEqual(heartbeatMs);
+      // The first beat of the shift's own loop follows on: the wait is not started afresh after the preparation.
+      expect(gaps[4]).toBeLessThan(heartbeatMs + 60_000);
+      expect(w.ledger.longestQuietStretch(id)?.startAt).toBe(iso(START));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("without --until-done it idles with a heartbeat every 5 minutes until the end", async () => {

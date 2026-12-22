@@ -182,7 +182,8 @@ export function tonightNumbers(shift, bombs, days = []) {
     confirmed: shift.bombsConfirmed ?? real.length,
     fixed: bombs.filter((b) => b.status === "merged").length,
     falseAlarm: days.filter((d) => d.state === "false_alarm").length,
-    needsYou: bombs.filter((b) => b.status === "needs_human" || b.status === "parked").length,
+    // Counted by the API with the report's own rule.
+    needsYou: shift.needsYou ?? 0,
   };
 }
 
@@ -216,18 +217,33 @@ function plural(n, one, many = `${one}s`) {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
 
+/** The target of a bomb in the paper, with a planted sample labelled, as the Markdown report does. */
+export function targetText(x) {
+  return x.planted ? `${x.target} (planted sample)` : x.target;
+}
+
+function probesText(facts) {
+  const s = facts.probeSplit;
+  if (!s) return `${plural(facts.probes, "probe")} finished`;
+  return (
+    `${plural(facts.probes, "probe")} finished (${count(s.sweepAndPinning)} sweep and pinning, ${count(s.timeGate)} time gate), ` +
+    `${count(s.interrupted)} interrupted`
+  );
+}
+
 /** The numbers line of the paper, the same words as the Markdown report. */
 export function numbersText(facts) {
   const bombs = Object.entries(facts.bombs ?? {})
     .filter(([s]) => s !== "dismissed")
     .reduce((sum, [, n]) => sum + n, 0);
+  const planted = facts.plantedBombs ? ` (${count(facts.plantedBombs)} on planted samples)` : "";
   const kept = facts.days.kept ?? 0;
   const split = kept > 0 ? ` (${count(facts.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
   const alarms = facts.days.falseAlarm ? ` · ${plural(facts.days.falseAlarm, "false-alarm day")}` : "";
   return (
     `${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided${split} · ` +
-    `${plural(facts.probes, "probe")} run this shift${alarms} · ` +
-    `${plural(bombs, "bomb")} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
+    `${probesText(facts)}${alarms} · ` +
+    `${plural(bombs, "bomb")}${planted} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
     `${count(facts.repeated)} repeated probes`
   );
 }
@@ -903,7 +919,7 @@ async function renderReport() {
     ? plainTable(
         ["Target", "Break instant", "Link"],
         f.merged.map((m) => [
-          m.target,
+          targetText(m),
           h("span", { class: "nowrap" }, m.breakUtc),
           m.pullRequest ? pullLink(m.pullRequest, m.pullNumber) : bombLink(m.bombId),
         ]),
@@ -921,7 +937,7 @@ async function renderReport() {
               "p",
               { class: "needs-head" },
               h("strong", {}, bombLink(n.bombId)),
-              ` · ${n.target} · `,
+              ` · ${targetText(n)} · `,
               h("span", { class: "nowrap" }, n.breakUtc),
             ),
             h("p", {}, linked(n.nextStep)),
@@ -930,6 +946,24 @@ async function renderReport() {
         ),
       )
     : h("p", {}, "Nothing needs you.");
+  const working = f.inProgress?.length
+    ? [
+        h("p", {}, "Still being worked on by the crew, nothing to do yet:"),
+        h(
+          "ul",
+          { class: "needs-list" },
+          f.inProgress.map((b) =>
+            h(
+              "li",
+              { class: "needs-item" },
+              h("strong", {}, bombLink(b.bombId)),
+              ` · ${targetText(b)} · `,
+              h("span", { class: "nowrap" }, b.breakUtc),
+            ),
+          ),
+        ),
+      ]
+    : [];
   const corrections = f.corrections.length
     ? h(
         "ul",
@@ -955,7 +989,7 @@ async function renderReport() {
         "div",
         { class: "columns" },
         section("Fixed overnight", fixed),
-        section("Needs you", needs),
+        section("Needs you", needs, ...working),
         section("Corrections", corrections),
         section("The numbers", h("p", { class: "numbers" }, numbersText(f)), h("p", { class: "byline" }, r.writerNote)),
       ),

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RECHECK_RUNS, scopeOf } from "./bisector.js";
 import { riskyDays } from "./calendar.js";
 import type { Target } from "./config.js";
 import { isAllowedPath } from "./fixer.js";
@@ -282,6 +283,12 @@ export function plusYears(atUtc: string, years: number): string {
   return d.toISOString().replace(".000Z", "Z");
 }
 
+/**
+ * Re-runs of the fixed tree take their own repetition slots (100, 200, 300; one more after a void), so they
+ * never count as the first run of an instant.
+ */
+export const RERUN_SLOT = 100;
+
 /** A tree id for the fixed code: the unfixed tree and the patch. */
 export function gateTreeSha(baseTree: string, patch: string): string {
   return `gate-${createHash("sha256").update(`${baseTree}\n${patch}`).digest("hex").slice(0, 16)}`;
@@ -327,42 +334,87 @@ export async function runTimeGate(g: GateInput): Promise<GateOutcome> {
     }
   }
   try {
+    const familyOf = (fixed: boolean, atUtc: string, scope?: readonly string[]) => ({
+      targetId: g.target.id,
+      treeSha: fixed ? fixedTree : g.base.treeSha,
+      atUtc,
+      timeZone: g.target.timeZone,
+      scope,
+    });
+    /** Runs one probe and records it. */
+    const runOnce = async (fixed: boolean, atUtc: string, scope: readonly string[] | undefined, repetition: number) => {
+      const family = familyOf(fixed, atUtc, scope);
+      const req: ProbeRequest = {
+        target: g.target,
+        treeSha: family.treeSha,
+        atUtc,
+        clock: "frozen",
+        purpose: "gate",
+        repetition,
+        shiftId: g.shiftId,
+        ...(scope && scope.length > 0 ? { scope: [...scope] } : {}),
+        ...(docker ? { image: (fixed ? image : g.base.image) as string } : {}),
+        ...(docker ? {} : { workdir: fixed ? g.tree : (g.base.workdir as string) }),
+        ...(g.home ? { home: g.home } : {}),
+      };
+      const result = await g.probe(req);
+      if (result.aborted) throw new GateBroken("stopped");
+      record(g.ledger, req, result, g.randomId());
+      const which = repetition >= RERUN_SLOT ? "fixed, re-run" : fixed ? "fixed" : "unfixed";
+      g.ledger.addEvent({
+        shiftId: g.shiftId,
+        level: "info",
+        kind: "gate.probe",
+        targetId: g.target.id,
+        bombId: g.bomb.id,
+        message: `gate probe of ${g.bomb.id} at ${atUtc} (${which}): ${result.status}`,
+        data: { probeKey: probeKey({ ...family, repetition }), status: result.status },
+      });
+    };
     const probe = async (fixed: boolean, atUtc: string, scope?: readonly string[]): Promise<Failure[]> => {
-      const treeSha = fixed ? fixedTree : g.base.treeSha;
-      const family = { targetId: g.target.id, treeSha, atUtc, timeZone: g.target.timeZone, scope };
+      const family = familyOf(fixed, atUtc, scope);
       for (let round = 0; round < 2; round++) {
         const known = g.ledger.family(family);
         if (known.decisive) {
           return g.ledger.failuresOf(known.decisive.id).filter((f) => !g.base.excluded.has(f.testId));
         }
         if (known.voids >= 2) break;
-        const req: ProbeRequest = {
-          target: g.target,
-          treeSha,
-          atUtc,
-          clock: "frozen",
-          purpose: "gate",
-          repetition: known.count,
-          shiftId: g.shiftId,
-          ...(scope && scope.length > 0 ? { scope: [...scope] } : {}),
-          ...(docker ? { image: (fixed ? image : g.base.image) as string } : {}),
-          ...(docker ? {} : { workdir: fixed ? g.tree : (g.base.workdir as string) }),
-          ...(g.home ? { home: g.home } : {}),
-        };
-        const result = await g.probe(req);
-        if (result.aborted) throw new GateBroken("stopped");
-        record(g.ledger, req, result, g.randomId());
-        g.ledger.addEvent({
-          shiftId: g.shiftId,
-          level: "info",
-          kind: "gate.probe",
-          targetId: g.target.id,
-          bombId: g.bomb.id,
-          message: `gate probe of ${g.bomb.id} at ${atUtc} (${fixed ? "fixed" : "unfixed"}): ${result.status}`,
-          data: { probeKey: probeKey({ ...family, repetition: known.count }), status: result.status },
-        });
+        await runOnce(fixed, atUtc, scope, known.count);
       }
       throw new GateBroken(`probes at ${atUtc} were void twice (${fixed ? "fixed" : "unfixed"} tree)`);
+    };
+    /** The tests that fail in one re-run of the fixed tree. */
+    const rerun = async (n: number, atUtc: string, scope: readonly string[] | undefined): Promise<Set<string>> => {
+      const family = familyOf(true, atUtc, scope);
+      for (let slot = 0; slot < 2; slot++) {
+        const repetition = n * RERUN_SLOT + slot;
+        const key = probeKey({ ...family, repetition });
+        if (!g.ledger.findProbe(key)) await runOnce(true, atUtc, scope, repetition);
+        const row = g.ledger.findProbe(key);
+        if (row?.status === "pass" || row?.status === "fail")
+          return new Set(g.ledger.failuresOf(row.id).map((f) => f.testId));
+      }
+      throw new GateBroken(`re-run ${n} at ${atUtc} was void twice (fixed tree)`);
+    };
+    /**
+     * Of tests that fail only with the fix, those that still fail in every re-run at the same instant: a flaky
+     * test or a timeout on a busy machine is no regression. Re-runs hold only the files of the tests, as the
+     * rechecker's do.
+     */
+    const steady = async (fails: readonly Failure[], atUtc: string): Promise<Failure[]> => {
+      let left = [...fails];
+      const ids = left.map((f) => f.testId);
+      const scope = scopeOf(g.ledger, g.target.id, ids);
+      for (let n = 1; n <= RECHECK_RUNS && left.length > 0; n++) {
+        const again = await rerun(n, atUtc, scope);
+        left = left.filter((f) => again.has(f.testId));
+      }
+      return left;
+    };
+    // Asked anew each time: the sweep goes on while the gate runs.
+    const notFlaky = (fails: Failure[]) => {
+      const flaky = g.ledger.flakyTests(g.shiftId, g.target.id);
+      return fails.filter((f) => !flaky.has(f.testId));
     };
     const bombTests = new Set(g.tests);
     const ofBomb = (fails: Failure[]) => fails.filter((f) => bombTests.has(f.testId));
@@ -376,7 +428,9 @@ export async function runTimeGate(g: GateInput): Promise<GateOutcome> {
     const today = currentSecond(g.now());
     decide(
       "G1",
-      (await probe(true, today)).map((f) => `G1: fails today at ${today}: ${failText(f)}`),
+      (await steady(notFlaky(await probe(true, today)), today)).map(
+        (f) => `G1: fails today at ${today}: ${failText(f)}`,
+      ),
     );
 
     const g2: string[] = [];
@@ -393,10 +447,15 @@ export async function runTimeGate(g: GateInput): Promise<GateOutcome> {
     for (const day of riskyDays(g.window.from, g.window.to)) {
       const at = instantFromDay(day);
       const before = new Set((await probe(false, at)).map((f) => f.testId));
-      const after = await probe(true, at);
+      const after = notFlaky(await probe(true, at));
+      const onlyFixed = await steady(
+        after.filter((f) => !before.has(f.testId)),
+        at,
+      );
+      for (const f of onlyFixed) g3.push(`G3: fails at ${at} (passed there before the fix): ${failText(f)}`);
       for (const f of after) {
-        if (!before.has(f.testId)) g3.push(`G3: fails at ${at} (passed there before the fix): ${failText(f)}`);
-        else if (bombTests.has(f.testId) && at > g.bomb.break_utc) g3.push(`G3: still fails at ${at}: ${failText(f)}`);
+        if (before.has(f.testId) && bombTests.has(f.testId) && at > g.bomb.break_utc)
+          g3.push(`G3: still fails at ${at}: ${failText(f)}`);
       }
     }
     decide("G3", g3);

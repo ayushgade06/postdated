@@ -38,6 +38,23 @@ export interface Fixture {
   ids: { merged: string; renew: string; parked: string; flaky: string; falseAlarm: string };
 }
 
+/**
+ * Makes the merged bomb a false merge: its pull request merged before its try 2 started (an old pull request
+ * reused), and the crew's `pr.merge` line after it, as the night of 21 December logged bdeb118.
+ */
+export function forgeOldMerge(f: Fixture, logged = true): void {
+  f.ledger.db.exec("UPDATE pulls SET merged_at = '2026-12-28T00:30:00.000Z'");
+  if (!logged) return;
+  f.ledger.addEvent({
+    shiftId: SHIFT,
+    at: "2026-12-28T06:00:00.000Z",
+    level: "info",
+    kind: "pr.merge",
+    message: `passed ${f.ids.merged}: time gate and SonarQube gate. Merged ${PR_URL}`,
+    data: { bombId: f.ids.merged, url: PR_URL },
+  });
+}
+
 let probeN = 0;
 function probe(
   ledger: Ledger,

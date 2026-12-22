@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -14,7 +14,8 @@ import {
   ownGateFailures,
   shortReason,
 } from "../src/gatekeeper.js";
-import { type BombRow, openLedger } from "../src/ledger.js";
+import { indexLocks, STALE_LOCK_MS } from "../src/gitlock.js";
+import { type BombRow, bombId, openLedger } from "../src/ledger.js";
 import { realSpawn } from "../src/probe.js";
 import type { SonarClient } from "../src/sonar.js";
 import type { RunFn } from "../src/targets.js";
@@ -46,7 +47,16 @@ const FINDING = {
 
 type Mode = "test" | "product" | "delete";
 
-function tirion(mode: Mode, tasks: string[]): Supervised {
+/** Leaves the worktree's index locked, as a Tirion run did on 21 December 2026. */
+function leaveLock(worktree: string, ageMs: number): string {
+  const lock = indexLocks(worktree)[0] as string;
+  writeFileSync(lock, "");
+  const at = new Date(Date.now() - ageMs);
+  utimesSync(lock, at, at);
+  return lock;
+}
+
+function tirion(mode: Mode, tasks: string[], after: (worktree: string) => void = () => {}): Supervised {
   return {
     run: async ({ task, args, worktree }) => {
       tasks.push(task);
@@ -60,24 +70,58 @@ function tirion(mode: Mode, tasks: string[]): Supervised {
         args[args.indexOf("--result-file") + 1] as string,
         JSON.stringify({ effective_restrictions: { deny_patterns: [...DENIED_TOOLS], unmatched_deny: [] } }),
       );
+      after(worktree);
       return { status: "succeeded", exitCode: 0, stdout: "", stderr: "", sessionId: "omega-1" };
     },
     dispose: () => {},
   };
 }
 
-const sonar: SonarClient = {
-  get: async (path) => {
-    if (path === "/api/project_pull_requests/list") return { pullRequests: [{ key: "1", commit: { sha: "abc123" } }] };
-    if (path === "/api/qualitygates/project_status") return { projectStatus: { status: "OK", conditions: [] } };
-    return { issues: [] };
-  },
-};
+/** A SonarQube that has analysed every pull request at the commit its branch holds now, all green. */
+function greenSonar(gh: ReturnType<typeof fakeGh>, gates: string[]): SonarClient {
+  return {
+    get: async (path, params) => {
+      if (path === "/api/project_pull_requests/list") {
+        return {
+          pullRequests: gh.pulls.map((p) => ({ key: String(p.number), commit: { sha: gh.headOf(p) } })),
+        };
+      }
+      if (path === "/api/qualitygates/project_status") {
+        gates.push(params.pullRequest as string);
+        return { projectStatus: { status: "OK", conditions: [] } };
+      }
+      return { issues: [] };
+    },
+  };
+}
 
-function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number; dockerStderr?: string } = {}) {
+function gateWorld(
+  mode: Mode,
+  o: { tries?: number; dockerBuild?: number; dockerStderr?: string; afterTirion?: (worktree: string) => void } = {},
+) {
   const tasks: string[] = [];
-  const gh = fakeGh(REPO);
   let mirror = "";
+  const inMirror = (...args: string[]) =>
+    execFileSync("git", ["-C", mirror, "-c", "user.name=pd", "-c", "user.email=pd@example.com", ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  // GitHub as the mirror says: a branch's head is its commit there, a merge is a merge commit on its `main`.
+  const gh = fakeGh(REPO, {
+    headSha: (head) => {
+      try {
+        return inMirror("rev-parse", "--verify", `refs/heads/${head}`);
+      } catch {
+        return "none";
+      }
+    },
+    onMerge: (p) => {
+      inMirror("merge", "--no-ff", "--quiet", "-m", `Merge pull request #${p.number}`, p.head);
+      return inMirror("rev-parse", "HEAD");
+    },
+  });
+  const gates: string[] = [];
+  const sonar = greenSonar(gh, gates);
   // Real git processes take real time, and more of it under load. The fake clock must not run on while one is
   // in flight: other workers' idle sleeps would carry the night past its hours before the merge.
   let busy = 0;
@@ -108,7 +152,7 @@ function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number; docker
       now: () => Date.parse("2026-12-21T00:00:00Z"),
       randomId: () => `m${++n}`,
     },
-    openTirion: async () => tirion(mode, tasks),
+    openTirion: async () => tirion(mode, tasks, o.afterTirion),
     env: {},
     url: () => mirror,
     gating: { sonar },
@@ -140,6 +184,7 @@ function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number; docker
   return {
     w,
     gh,
+    gates,
     tasks,
     bombsOnMain,
     mirrorLog: () => execFileSync("git", ["-C", mirror, "log", "--format=%s", "main"], { encoding: "utf8" }),
@@ -189,6 +234,37 @@ describe("the gatekeeper in the crew chain", () => {
     ).toHaveLength(2);
     expect(g.bombsOnMain().issues).toEqual([]);
     expect(g.w.probes.some((p) => p.purpose === "gate")).toBe(true);
+  }, 120_000);
+
+  it("ignores a pull request merged before the mirror's main was reset: opens a new one and merges that", async () => {
+    const g = gateWorld("test");
+    const b = bombId("gym", "2027-01-01T00:00:00Z");
+    // An earlier dev check merged pull request 1 of the same branch; main was then reset to its snapshot.
+    g.gh.pulls.push({
+      number: 1,
+      head: `postdated/${b}`,
+      state: "MERGED",
+      title: "old",
+      body: "old",
+      mergedAt: "2026-12-21T04:55:18Z",
+      comments: [],
+      headRefOid: "723bd6e8723bd6e8723bd6e8723bd6e8723bd6e8",
+      mergeCommit: "c9419cbc9419cbc9419cbc9419cbc9419cbc9419",
+    });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    expect(g.w.ledger.bombsOfShift(id)[0]?.id).toBe(b);
+    expect(g.w.ledger.getBomb(b)?.status).toBe("merged");
+    expect(g.w.ledger.pullOfBomb(b)).toMatchObject({ number: 2, state: "MERGED" });
+    expect(g.gh.calls.filter((c) => c[1] === "merge").map((c) => c[4])).toEqual(["2"]);
+    // Only the new pull request's gate was read; the old one's green gate never counted.
+    expect(new Set(g.gates)).toEqual(new Set(["2"]));
+    expect(g.mirrorLog()).toContain("Merge pull request #2");
+    expect(logLines(g.w.nightLog(id))).toEqual(
+      expect.arrayContaining([
+        `gatekeeper   passed ${b}: time gate and SonarQube gate. Merged https://github.com/${REPO}/pull/2`,
+      ]),
+    );
   }, 120_000);
 
   it("leaves a product-code change open for a person: needs_human, a comment, no merge", async () => {
@@ -244,6 +320,46 @@ describe("the gatekeeper in the crew chain", () => {
     );
   }, 120_000);
 
+  it("removes a stale git lock a Tirion run left behind, says so, and runs the gate", async () => {
+    let lock = "";
+    const g = gateWorld("test", {
+      afterTirion: (tree) => {
+        lock = leaveLock(tree, STALE_LOCK_MS + 60_000);
+      },
+    });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
+    expect(g.w.ledger.getBomb(b)?.status).toBe("merged");
+    expect(existsSync(lock)).toBe(false);
+    expect(logLines(g.w.nightLog(id))).toContain(`fixer        removed a git lock left behind on ${b}: ${lock}`);
+    const events = g.w.ledger.db.prepare("SELECT data_json FROM events WHERE kind = 'git.unlock'").all() as {
+      data_json: string;
+    }[];
+    expect(events.map((e) => JSON.parse(e.data_json))).toEqual([{ targetId: "gym", bombId: b, path: lock }]);
+  }, 120_000);
+
+  it("holds a lock that stays against its bomb: needs_human after 3, never a night-wide stop", async () => {
+    // Dated ahead, so it stays fresh for the whole test, as the lock of a live git would.
+    const g = gateWorld("test", { afterTirion: (tree) => void leaveLock(tree, -3_600_000) });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
+    const bomb = g.w.ledger.getBomb(b);
+    expect(bomb?.status).toBe("needs_human");
+    expect(bomb?.dismiss_reason).toMatch(
+      /^the gate could not run 3 times because of its locked worktree: git reset failed: .*index\.lock': File exists/,
+    );
+    const kinds = (
+      g.w.ledger.db.prepare("SELECT kind FROM events WHERE kind LIKE 'gate.%' OR kind = 'merge.stopped'").all() as {
+        kind: string;
+      }[]
+    ).map((e) => e.kind);
+    expect(kinds.filter((k) => k === "gate.fix_broken")).toHaveLength(3);
+    expect(kinds).not.toContain("gate.broken");
+    expect(kinds).not.toContain("merge.stopped");
+  }, 120_000);
+
   it("retries a gate broken outside the bomb with a back-off, and one bomb alone never stops the night", async () => {
     const g = gateWorld("test", {
       dockerBuild: 1,
@@ -252,14 +368,18 @@ describe("the gatekeeper in the crew chain", () => {
     const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
     const id = outcome.shiftId as string;
     const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
-    expect(g.w.ledger.getBomb(b)?.status).toBe("fixing");
+    // The job's last attempt failed too: the bomb is left for a person, not stuck in `fixing`.
+    const bomb = g.w.ledger.getBomb(b);
+    expect(bomb?.status).toBe("needs_human");
+    const gaveUp = `gave up on the gate of ${b} after 6 tries: gate image build failed: ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock`;
+    expect(bomb?.dismiss_reason).toBe(gaveUp);
     const lines = logLines(g.w.nightLog(id));
+    expect(lines.filter((l) => l.includes("gave up"))).toEqual([`gatekeeper   ${gaveUp}; left for a person`]);
     expect(lines.some((l) => l.includes("STOP"))).toBe(false);
     const waits = lines
       .filter((l) => l.startsWith(`gatekeeper   ${b} try 1: the gate could not run (outside the bomb`))
       .map((l) => /tried again in (\d+) minutes$/.exec(l)?.[1]);
-    expect(waits.slice(0, 3)).toEqual(["2", "5", "10"]);
-    expect(new Set(waits.slice(2))).toEqual(new Set(["10"]));
+    expect(waits).toEqual(["2", "5", "10", "10", "10"]);
   }, 120_000);
 
   it("stops the night only when gates of two different bombs in a row could not run for a reason outside them", () => {

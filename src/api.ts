@@ -6,6 +6,7 @@ import { addDays, parseDay, windowDays } from "./calendar.js";
 import type { Config } from "./config.js";
 import {
   type BombRow,
+  type BombStatus,
   CONFIRMED_STATUSES,
   confirmedAndDismissed,
   FLAKY_REASON,
@@ -116,6 +117,14 @@ export function probeCount(ledger: Ledger, shiftId: string): number {
   return (ledger.db.prepare("SELECT COUNT(*) AS n FROM probes WHERE shift_id = ?").get(shiftId) as { n: number }).n;
 }
 
+/** The finished probes of a shift that the time gate ran; the rest of `probeCount` are sweep and pinning. */
+export function gateProbeCount(ledger: Ledger, shiftId: string): number {
+  const row = ledger.db
+    .prepare("SELECT COUNT(*) AS n FROM probes WHERE shift_id = ? AND purpose = 'gate'")
+    .get(shiftId) as { n: number };
+  return row.n;
+}
+
 export interface ShiftSummary {
   id: string;
   status: string;
@@ -155,19 +164,62 @@ export function listShifts(ledger: Ledger): ShiftSummary[] {
   return rows.map((r) => shiftSummary(ledger, r));
 }
 
+export interface FalseMerge {
+  pullRequest: string;
+  /** `pull request #1`, from its URL. */
+  pullText: string;
+  mergedAt: string;
+  tryNumber: number;
+  tryStartedAt: string;
+  /** What the reader is told instead of the merge. */
+  reason: string;
+}
+
+/**
+ * A merge the ledger records but the try did not make: the bomb is `merged`, yet its pull request was merged before
+ * the try it belongs to started (an old pull request reused). Undefined for every true merge, kept ones included.
+ */
+export function falseMerge(ledger: Ledger, bombId: string): FalseMerge | undefined {
+  const bomb = ledger.getBomb(bombId);
+  if (bomb?.status !== "merged") return undefined;
+  const pull = ledger.pullOfBomb(bombId);
+  if (!pull?.merged_at) return undefined;
+  const attempt = ledger.attemptsOf(bombId).find((a) => a.id === pull.attempt_id);
+  if (!attempt || !(Date.parse(pull.merged_at) < Date.parse(attempt.started_at))) return undefined;
+  const n = /\/pull\/(\d+)\/?$/.exec(pull.url)?.[1];
+  const pullText = n ? `pull request #${n}` : "the pull request";
+  return {
+    pullRequest: pull.url,
+    pullText,
+    mergedAt: pull.merged_at,
+    tryNumber: attempt.number,
+    tryStartedAt: attempt.started_at,
+    reason: `the crew logged a merge, but ${pullText} was merged before this try started, so the fix is not on main`,
+  };
+}
+
+/**
+ * A bomb as every count, page, report and export shows it: a false merge (see `falseMerge`) is left for a person,
+ * not merged. The ledger row itself stays as it is.
+ */
+export function shownBomb(ledger: Ledger, bomb: BombRow): BombRow {
+  const f = bomb.status === "merged" ? falseMerge(ledger, bomb.id) : undefined;
+  return f ? { ...bomb, status: "needs_human", dismiss_reason: f.reason } : bomb;
+}
+
 /**
  * The bombs of a shift: those it found, and those found earlier that hold its failing days (a shift run again
  * over the same window keeps its days and finds no new bomb). By break instant.
  */
 export function shiftBombs(ledger: Ledger, shift: ShiftRow): BombRow[] {
-  const out = ledger.bombsOfShift(shift.id);
+  const out = ledger.bombsOfShift(shift.id).map((b) => shownBomb(ledger, b));
   const ids = new Set(out.map((b) => b.id));
   for (const day of shiftDays(ledger, shift)) {
     for (const id of day.bombIds) {
       const bomb = ids.has(id) ? undefined : ledger.getBomb(id);
       if (!bomb) continue;
       ids.add(id);
-      out.push(bomb);
+      out.push(shownBomb(ledger, bomb));
     }
   }
   return out.sort((a, b) => a.break_utc.localeCompare(b.break_utc) || a.id.localeCompare(b.id));
@@ -186,6 +238,15 @@ export function bombCountsByStatus(ledger: Ledger, shift: ShiftRow): Record<stri
 export function shiftBombNumbers(ledger: Ledger, shiftId: string): { confirmed: number; dismissed: number } {
   const shift = ledger.getShift(shiftId);
   return shift ? confirmedAndDismissed(bombCountsByStatus(ledger, shift)) : ledger.bombCounts(shiftId);
+}
+
+/**
+ * Whether a bomb is the reader's to act on ("Needs you"), the one rule of the report, the API and the page: left to
+ * a person or parked, always; confirmed but unfinished, once no crew is running that could still finish it.
+ */
+export function needsReader(status: BombStatus, shiftRunning: boolean): boolean {
+  if (status === "needs_human" || status === "parked") return true;
+  return CONFIRMED_STATUSES.includes(status) && status !== "merged" && !shiftRunning;
 }
 
 export function shiftDetail(ctx: ApiContext, id: string) {
@@ -219,6 +280,7 @@ export function shiftDetail(ctx: ApiContext, id: string) {
     restartTimes: restartTimes(ledger, shift.id),
     bombs: bombCountsByStatus(ledger, shift),
     bombsConfirmed: shiftBombNumbers(ledger, shift.id).confirmed,
+    needsYou: shiftBombs(ledger, shift).filter((b) => needsReader(b.status, shift.status === "running")).length,
     plug: plugTest(ledger, shift.id),
   };
 }
@@ -397,7 +459,7 @@ export function shiftDays(
   for (const t of targets) {
     bombsOf.set(
       t,
-      ledger.bombsOfTarget(t).map((b) => ({ ...b, tests: new Set(ledger.testsOfBomb(b.id)) })),
+      ledger.bombsOfTarget(t).map((b) => ({ ...shownBomb(ledger, b), tests: new Set(ledger.testsOfBomb(b.id)) })),
     );
   }
   const running = shift.status === "running";
@@ -477,7 +539,8 @@ export function bombSummary(ledger: Ledger, b: BombRow) {
     tests: ledger.testsOfBomb(b.id).length,
     cause: b.root_cause,
     pullRequest: pull?.url ?? null,
-    mergedAt: pull?.merged_at ?? null,
+    // A false merge was not merged by this bomb's fix: no stamp lands for it.
+    mergedAt: falseMerge(ledger, b.id) ? null : (pull?.merged_at ?? null),
     sonarIssue: sonarIssueUrl(ledger.getTarget(b.target_id)?.sonar_key, b.sonar_issue),
   };
 }
@@ -513,8 +576,9 @@ function readDiff(path: string | null): string | null {
 
 export function bombDetail(ctx: ApiContext, id: string) {
   const { ledger } = ctx;
-  const bomb = ledger.getBomb(checkId(id, "bomb id"));
-  if (!bomb) throw new HttpError(404, "not_found", `No bomb ${id}`);
+  const row = ledger.getBomb(checkId(id, "bomb id"));
+  if (!row) throw new HttpError(404, "not_found", `No bomb ${id}`);
+  const bomb = shownBomb(ledger, row);
   const tests = ledger.testsOfBomb(bomb.id);
   const failures = new Map(ledger.failuresAt(bomb.target_id, bomb.break_utc, tests).map((f) => [f.testId, f]));
   const tries = ledger.attemptsOf(bomb.id).map((a) => ({

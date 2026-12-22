@@ -4,7 +4,7 @@ import type { TraceSink } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { DetectiveDeps } from "./agents.js";
 import { shiftBombNumbers } from "./api.js";
-import { AbortedStep, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
+import { AbortedStep, deadJobCheck, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
 import { DEFAULT_WINDOW_DAYS, riskyDays, sweepOrder, windowDays } from "./calendar.js";
 import { type ChainServices, runChainStep } from "./chain.js";
 import { type Config, ConfigError, type Target, workDirOf } from "./config.js";
@@ -413,8 +413,28 @@ export async function runShift(
     }
     if (left.dockerError) warn(`could not look for leftover containers: ${left.dockerError}`);
     heartbeat(0);
+    let nextBeat = deps.now() + t.heartbeatMs;
+    const beatWhenDue = (busy: number) => {
+      if (deps.now() < nextBeat) return;
+      heartbeat(busy);
+      nextBeat = deps.now() + t.heartbeatMs;
+    };
 
-    // 4. Targets.
+    // 4. Targets. Preparing one takes minutes: the heartbeat goes on meanwhile.
+    const prepareBeating = async (target: Target): Promise<PrepareOutcome> => {
+      const beating = setInterval(() => {
+        try {
+          beatWhenDue(0);
+        } catch (error) {
+          deps.out(`warning: heartbeat: ${(error as Error).message}`);
+        }
+      }, t.tickMs);
+      try {
+        return await deps.prepare(target, baseDir, ledger, deps.out);
+      } finally {
+        clearInterval(beating);
+      }
+    };
     const prepared = new Map<string, Prepared>();
     for (const id of sc.targets) {
       const target = config.targets.find((x) => x.id === id);
@@ -422,7 +442,7 @@ export async function runShift(
         say("system", `${id} skipped for this shift: no longer in the config`, "target.skip", { targetId: id });
         continue;
       }
-      const outcome = await deps.prepare({ ...target }, baseDir, ledger, deps.out);
+      const outcome = await prepareBeating({ ...target });
       const row = ledger.getTarget(id);
       if (!outcome.ok || !outcome.treeSha || !row) {
         const reason = firstLine(outcome.reason) || "not prepared";
@@ -685,6 +705,9 @@ export async function runShift(
       probe: crewProbe,
     } as import("./bisector.js").CrewContext;
 
+    const checkDead = deadJobCheck(stepCtx);
+    const giveUpDead = () => settle("giving up a job", checkDead);
+
     trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
     const futureAgi = deps.traceSink ? false : futureAgiOn();
     ledger.addEvent({
@@ -827,6 +850,7 @@ export async function runShift(
         } catch (error) {
           warn(`job ${leased.item.idempotencyKey} broke: ${(error as Error).message}`);
         } finally {
+          if (leased.item.kind === CREW) giveUpDead();
           busy--;
         }
       }
@@ -835,11 +859,12 @@ export async function runShift(
 
     // During the shift.
     let reason: "end" | "done" | "stop";
-    let nextBeat = deps.now() + t.heartbeatMs;
     const reportDue = o.reportAt ? nextLocalTime(o.reportAt, Date.parse(shift.started_at)) : undefined;
     let reported = deps.fileExists(reportFiles(dataDir, shiftId).json);
     const sink = trace;
     for (;;) {
+      // Also a job that died before a restart, or by an expired lease.
+      giveUpDead();
       if (reportDue !== undefined && !reported && deps.now() >= reportDue) {
         reported = true;
         reporting = writeReport({
@@ -866,10 +891,7 @@ export async function runShift(
         reason = "done";
         break;
       }
-      if (deps.now() >= nextBeat) {
-        heartbeat(busy);
-        nextBeat = deps.now() + t.heartbeatMs;
-      }
+      beatWhenDue(busy);
       await deps.sleep(t.tickMs);
     }
     leasing = false;

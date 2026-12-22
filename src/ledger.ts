@@ -414,6 +414,8 @@ export interface Ledger {
    * before the instant and has not ended by then; or when it was dismissed as flaky in this shift.
    */
   isCovered(q: { shiftId: string; targetId: string; testId: string; atUtc: string }): boolean;
+  /** The tests of the target dismissed as flaky in this shift. */
+  flakyTests(shiftId: string, targetId: string): Set<string>;
   bombCounts(shiftId: string): { confirmed: number; dismissed: number };
   /** The file of each test, from any failure that named one; tests never seen with a file are missing. */
   filesOf(targetId: string, testIds: readonly string[]): Map<string, string>;
@@ -511,6 +513,9 @@ export function openLedger(file: string): Ledger {
       (b.break_utc <= :at AND (b.end_utc IS NULL OR b.end_utc > :at))
       OR (b.shift_id = :shift AND b.status = 'dismissed' AND b.dismiss_reason = :flaky))
     LIMIT 1`);
+  const flakyTests = db.prepare(`
+    SELECT DISTINCT t.test_id FROM bombs b JOIN bomb_tests t ON t.bomb_id = b.id
+    WHERE b.shift_id = ? AND b.target_id = ? AND b.status = 'dismissed' AND b.dismiss_reason = ?`);
   const bombCounts = db.prepare(`
     SELECT COALESCE(SUM(status IN (${CONFIRMED_STATUSES.map((s) => `'${s}'`).join(", ")})), 0) AS confirmed,
       COALESCE(SUM(status = 'dismissed'), 0) AS dismissed
@@ -782,6 +787,8 @@ export function openLedger(file: string): Ledger {
     isCovered: (q) =>
       covered.get({ target: q.targetId, test: q.testId, at: q.atUtc, shift: q.shiftId, flaky: FLAKY_REASON }) !==
       undefined,
+    flakyTests: (shiftId, targetId) =>
+      new Set((flakyTests.all(shiftId, targetId, FLAKY_REASON) as { test_id: string }[]).map((r) => r.test_id)),
     bombCounts: (shiftId) => {
       const r = bombCounts.get(shiftId) as { confirmed: number; dismissed: number };
       return { confirmed: r.confirmed, dismissed: r.dismissed };
