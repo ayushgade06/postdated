@@ -1,0 +1,1374 @@
+{
+  "shift": "s-20261222-065212",
+  "steps": [
+    {
+      "at": "2026-12-22T06:55:15.687Z",
+      "agent": "crew job: sweep probes",
+      "subject": "gym-pass",
+      "outcome": "741 probes",
+      "durationMs": 1000522,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:55:15.692Z",
+      "agent": "crew job: sweep probes",
+      "subject": "harmonic-beacon",
+      "outcome": "747 probes",
+      "durationMs": 49571205,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:55:17.093Z",
+      "agent": "crew job: sweep probes",
+      "subject": "project-room",
+      "outcome": "740 probes",
+      "durationMs": 3096371,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:55:22.708Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2027-01-01",
+      "outcome": "done",
+      "durationMs": 3820,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:55:26.542Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-01-01",
+      "outcome": "done",
+      "durationMs": 22368,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:56:12.399Z",
+      "agent": "crew job: recheck",
+      "subject": "harmonic-beacon 2026-12-31",
+      "outcome": "done",
+      "durationMs": 3590,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:56:20.026Z",
+      "agent": "crew job: recheck",
+      "subject": "project-room 2027-01-01",
+      "outcome": "done",
+      "durationMs": 11289,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:56:31.326Z",
+      "agent": "crew job: bisect",
+      "subject": "project-room 2027-01-01",
+      "outcome": "done",
+      "durationMs": 73403,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:56:41.005Z",
+      "agent": "crew job: recheck",
+      "subject": "harmonic-beacon 2027-01-01",
+      "outcome": "done",
+      "durationMs": 7265,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:56:48.286Z",
+      "agent": "crew job: bisect",
+      "subject": "harmonic-beacon 2027-01-01",
+      "outcome": "done",
+      "durationMs": 44626,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:57:33.958Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2027-01-31",
+      "outcome": "done",
+      "durationMs": 3513,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:57:37.487Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-01-31",
+      "outcome": "done",
+      "durationMs": 25604,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:58:45.422Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2027-03-14",
+      "outcome": "done",
+      "durationMs": 3575,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:58:49.009Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-03-14",
+      "outcome": "done",
+      "durationMs": 24335,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:59:13.355Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-03-14",
+      "outcome": "done",
+      "durationMs": 26309,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:59:39.677Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-03-14",
+      "outcome": "done",
+      "durationMs": 28737,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T06:59:56.629Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2027-03-28",
+      "outcome": "done",
+      "durationMs": 4686,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:00:01.328Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-03-28",
+      "outcome": "done",
+      "durationMs": 23417,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:05:09.688Z",
+      "agent": "crew job: recheck",
+      "subject": "harmonic-beacon 2027-08-31",
+      "outcome": "done",
+      "durationMs": 8976,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:05:18.676Z",
+      "agent": "crew job: bisect",
+      "subject": "harmonic-beacon 2027-08-31",
+      "outcome": "done",
+      "durationMs": 69786,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:05:45.668Z",
+      "agent": "crew job: recheck",
+      "subject": "harmonic-beacon 2027-09-30",
+      "outcome": "done",
+      "durationMs": 8263,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:05:53.946Z",
+      "agent": "crew job: bisect",
+      "subject": "harmonic-beacon 2027-09-30",
+      "outcome": "done",
+      "durationMs": 52155,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:06:28.479Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass bdfb953",
+      "outcome": "done",
+      "durationMs": 20761,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:06:49.255Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass bdfb953",
+      "outcome": "diagnosed",
+      "durationMs": 16577,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:06:50.013Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass bdfb953",
+      "outcome": "done",
+      "durationMs": 26206,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:06:52.618Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 3066,
+      "tokens": 2324,
+      "costUsd": 0.005984
+    },
+    {
+      "at": "2026-12-22T07:07:05.863Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass bdfb953",
+      "outcome": "diff",
+      "durationMs": 41306,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:07:08.171Z",
+      "agent": "Tirion",
+      "subject": "bdfb953",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 38494,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:07:47.180Z",
+      "agent": "crew job: rebisect",
+      "subject": "project-room bf1d0cd",
+      "outcome": "done",
+      "durationMs": 77060,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:07:57.867Z",
+      "agent": "crew job: rebisect",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "done",
+      "durationMs": 44608,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:08:42.491Z",
+      "agent": "crew job: diagnose",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "diagnosed",
+      "durationMs": 25195,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:08:53.472Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 2922,
+      "tokens": 13707,
+      "costUsd": 0.029166
+    },
+    {
+      "at": "2026-12-22T07:09:04.273Z",
+      "agent": "crew job: diagnose",
+      "subject": "project-room bf1d0cd",
+      "outcome": "diagnosed",
+      "durationMs": 40730,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:09:07.701Z",
+      "agent": "crew job: fix",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "diff",
+      "durationMs": 43673,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:09:10.008Z",
+      "agent": "Tirion",
+      "subject": "bc6f389",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 40398,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:09:28.437Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 2593,
+      "tokens": 12653,
+      "costUsd": 0.026674
+    },
+    {
+      "at": "2026-12-22T07:09:45.015Z",
+      "agent": "crew job: fix",
+      "subject": "project-room bf1d0cd",
+      "outcome": "diff",
+      "durationMs": 77083,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:09:50.498Z",
+      "agent": "Tirion",
+      "subject": "bf1d0cd",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 71040,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:09:51.384Z",
+      "agent": "crew job: gate",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "passed",
+      "durationMs": 2993588,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:11:02.111Z",
+      "agent": "crew job: gate",
+      "subject": "project-room bf1d0cd",
+      "outcome": "passed",
+      "durationMs": 247531,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:15:09.653Z",
+      "agent": "crew job: publish",
+      "subject": "project-room bf1d0cd",
+      "outcome": "published",
+      "durationMs": 13057,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:15:22.720Z",
+      "agent": "crew job: sonar",
+      "subject": "project-room bf1d0cd",
+      "outcome": "waiting",
+      "durationMs": 3395,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:15:26.126Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass bda826e",
+      "outcome": "done",
+      "durationMs": 25105,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:15:51.245Z",
+      "agent": "crew job: sonar",
+      "subject": "project-room bf1d0cd",
+      "outcome": "waiting",
+      "durationMs": 4039,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:15:55.293Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "done",
+      "durationMs": 23593,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:16:18.896Z",
+      "agent": "crew job: sonar",
+      "subject": "project-room bf1d0cd",
+      "outcome": "waiting",
+      "durationMs": 3760,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:16:22.665Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "done",
+      "durationMs": 23831,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:16:46.508Z",
+      "agent": "crew job: sonar",
+      "subject": "project-room bf1d0cd",
+      "outcome": "rejected",
+      "durationMs": 4077,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:16:50.594Z",
+      "agent": "crew job: rebisect",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "done",
+      "durationMs": 65243,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:17:55.849Z",
+      "agent": "crew job: fix",
+      "subject": "project-room bf1d0cd",
+      "outcome": "diff",
+      "durationMs": 42189,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:17:58.081Z",
+      "agent": "Tirion",
+      "subject": "bf1d0cd",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 39389,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:18:38.048Z",
+      "agent": "crew job: diagnose",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "diagnosed",
+      "durationMs": 14456,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:18:42.672Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 2456,
+      "tokens": 12907,
+      "costUsd": 0.02731
+    },
+    {
+      "at": "2026-12-22T07:18:52.516Z",
+      "agent": "crew job: gate",
+      "subject": "project-room bf1d0cd",
+      "outcome": "passed",
+      "durationMs": 170102,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:21:42.629Z",
+      "agent": "crew job: fix",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "diff",
+      "durationMs": 49955,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:21:44.610Z",
+      "agent": "Tirion",
+      "subject": "bbfdc2d",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 47194,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:22:32.594Z",
+      "agent": "crew job: publish",
+      "subject": "project-room bf1d0cd",
+      "outcome": "published",
+      "durationMs": 11599,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:22:44.202Z",
+      "agent": "crew job: gate",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "rejected",
+      "durationMs": 2226963,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:59:44.986Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass bdeb118",
+      "outcome": "done",
+      "durationMs": 21489,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T07:59:51.178Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass bdfb953",
+      "outcome": "passed",
+      "durationMs": 68992,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:00:06.486Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "diagnosed",
+      "durationMs": 13434,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:00:09.162Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 3062,
+      "tokens": 2042,
+      "costUsd": 0.005324
+    },
+    {
+      "at": "2026-12-22T08:00:19.940Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "diagnosed",
+      "durationMs": 12751,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:00:22.624Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 2474,
+      "tokens": 1978,
+      "costUsd": 0.005404
+    },
+    {
+      "at": "2026-12-22T08:00:32.702Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass bdeb118",
+      "outcome": "diagnosed",
+      "durationMs": 12950,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:00:35.393Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 2651,
+      "tokens": 1984,
+      "costUsd": 0.005232
+    },
+    {
+      "at": "2026-12-22T08:00:45.664Z",
+      "agent": "crew job: sonar",
+      "subject": "project-room bf1d0cd",
+      "outcome": "passed",
+      "durationMs": 4492,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:00:50.171Z",
+      "agent": "crew job: publish",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "published",
+      "durationMs": 14035,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:01:00.188Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "diff",
+      "durationMs": 34754,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:01:02.133Z",
+      "agent": "Tirion",
+      "subject": "bc67cf6",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 32251,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:01:04.222Z",
+      "agent": "crew job: merge",
+      "subject": "project-room bf1d0cd",
+      "outcome": "merged",
+      "durationMs": 22337,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:01:26.574Z",
+      "agent": "crew job: fix",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "diff",
+      "durationMs": 48245,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:01:34.491Z",
+      "agent": "Tirion",
+      "subject": "bbfdc2d",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 39248,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:01:34.954Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "diff",
+      "durationMs": 68252,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:02:13.823Z",
+      "agent": "Tirion",
+      "subject": "b9a91d1",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 28762,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:02:14.830Z",
+      "agent": "crew job: sonar",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "passed",
+      "durationMs": 5520,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:02:20.377Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass bdeb118",
+      "outcome": "diff",
+      "durationMs": 49917,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:02:42.708Z",
+      "agent": "Tirion",
+      "subject": "bdeb118",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 27116,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:02:43.226Z",
+      "agent": "crew job: gate",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "broken",
+      "durationMs": 1489236,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:03:10.304Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass bdfb953",
+      "outcome": "published",
+      "durationMs": 12380,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:03:22.694Z",
+      "agent": "crew job: merge",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "merged",
+      "durationMs": 20187,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:03:42.892Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "rejected",
+      "durationMs": 52891,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:04:35.794Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "passed",
+      "durationMs": 50855,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:05:26.661Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass bdeb118",
+      "outcome": "passed",
+      "durationMs": 50706,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:06:17.380Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bdfb953",
+      "outcome": "passed",
+      "durationMs": 4852,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:06:22.246Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "diff",
+      "durationMs": 44495,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:06:24.344Z",
+      "agent": "Tirion",
+      "subject": "bc67cf6",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 41742,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:07:06.756Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "published",
+      "durationMs": 12728,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:07:19.495Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass bdeb118",
+      "outcome": "published",
+      "durationMs": 12606,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:07:32.114Z",
+      "agent": "crew job: merge",
+      "subject": "gym-pass bdfb953",
+      "outcome": "needs_human",
+      "durationMs": 4603,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:07:36.730Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "passed",
+      "durationMs": 51128,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:08:27.871Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "passed",
+      "durationMs": 4807,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:08:32.697Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bdeb118",
+      "outcome": "passed",
+      "durationMs": 4484,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:08:37.193Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "published",
+      "durationMs": 13194,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:08:50.400Z",
+      "agent": "crew job: merge",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "merged",
+      "durationMs": 20889,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:11.304Z",
+      "agent": "crew job: merge",
+      "subject": "gym-pass bdeb118",
+      "outcome": "merged",
+      "durationMs": 20084,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:31.401Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "waiting",
+      "durationMs": 3815,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.235Z",
+      "agent": "crew job: end",
+      "subject": "harmonic-beacon bc6f389",
+      "outcome": "done",
+      "durationMs": 14,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.262Z",
+      "agent": "crew job: end",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "done",
+      "durationMs": 11,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.285Z",
+      "agent": "crew job: end",
+      "subject": "project-room bf1d0cd",
+      "outcome": "done",
+      "durationMs": 13,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.311Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "done",
+      "durationMs": 12,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.335Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass b9a91d1",
+      "outcome": "done",
+      "durationMs": 11,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.359Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass bdeb118",
+      "outcome": "done",
+      "durationMs": 12,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:35.772Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2028-01-01",
+      "outcome": "done",
+      "durationMs": 3622,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:09:39.405Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2028-01-01",
+      "outcome": "done",
+      "durationMs": 20981,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:10:00.402Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "passed",
+      "durationMs": 4986,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:10:05.399Z",
+      "agent": "crew job: merge",
+      "subject": "gym-pass bc67cf6",
+      "outcome": "needs_human",
+      "durationMs": 4312,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:20:08.062Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass bf080ac",
+      "outcome": "done",
+      "durationMs": 25825,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:20:33.898Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass bf080ac",
+      "outcome": "diagnosed",
+      "durationMs": 14301,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:20:36.705Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 3925,
+      "tokens": 2344,
+      "costUsd": 0.006184
+    },
+    {
+      "at": "2026-12-22T08:20:48.212Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass bf080ac",
+      "outcome": "diff",
+      "durationMs": 41119,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:20:50.359Z",
+      "agent": "Tirion",
+      "subject": "bf080ac",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 38364,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:21:29.346Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass bf080ac",
+      "outcome": "passed",
+      "durationMs": 56968,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:22:26.326Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass bf080ac",
+      "outcome": "published",
+      "durationMs": 13104,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:22:39.442Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bf080ac",
+      "outcome": "waiting",
+      "durationMs": 4099,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:22:43.552Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass bf080ac",
+      "outcome": "done",
+      "durationMs": 12,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:23:27.616Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bf080ac",
+      "outcome": "waiting",
+      "durationMs": 4170,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:24:15.340Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass bf080ac",
+      "outcome": "passed",
+      "durationMs": 4863,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:24:20.215Z",
+      "agent": "crew job: merge",
+      "subject": "gym-pass bf080ac",
+      "outcome": "needs_human",
+      "durationMs": 4493,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:30:02.873Z",
+      "agent": "crew job: gate",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "passed",
+      "durationMs": 1395180,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:53:18.066Z",
+      "agent": "crew job: publish",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "published",
+      "durationMs": 13152,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:53:31.230Z",
+      "agent": "crew job: sonar",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "waiting",
+      "durationMs": 4225,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:54:49.069Z",
+      "agent": "crew job: sonar",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "passed",
+      "durationMs": 4329,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T08:54:53.409Z",
+      "agent": "crew job: merge",
+      "subject": "harmonic-beacon bbfdc2d",
+      "outcome": "merged",
+      "durationMs": 20817,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:25:15.765Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2027-03-27",
+      "outcome": "done",
+      "durationMs": 3688,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:25:19.485Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-03-27",
+      "outcome": "done",
+      "durationMs": 21757,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:32:41.687Z",
+      "agent": "crew job: recheck",
+      "subject": "harmonic-beacon 2027-04-09",
+      "outcome": "done",
+      "durationMs": 18783,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:35:43.104Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass b4e873c",
+      "outcome": "done",
+      "durationMs": 35136,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:36:18.252Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass b4e873c",
+      "outcome": "diagnosed",
+      "durationMs": 15236,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:36:19.449Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass b4e873c",
+      "outcome": "done",
+      "durationMs": 30123,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:36:21.879Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 2866,
+      "tokens": 2156,
+      "costUsd": 0.00576
+    },
+    {
+      "at": "2026-12-22T10:36:33.498Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass b4e873c",
+      "outcome": "diff",
+      "durationMs": 79080,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:36:35.865Z",
+      "agent": "Tirion",
+      "subject": "b4e873c",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 75749,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:37:52.587Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass b4e873c",
+      "outcome": "passed",
+      "durationMs": 79848,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:39:12.444Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass b4e873c",
+      "outcome": "published",
+      "durationMs": 17747,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:39:30.222Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass b4e873c",
+      "outcome": "waiting",
+      "durationMs": 5066,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:40:40.891Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass b4e873c",
+      "outcome": "rejected",
+      "durationMs": 6336,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:40:47.262Z",
+      "agent": "crew job: fix",
+      "subject": "gym-pass b4e873c",
+      "outcome": "diff",
+      "durationMs": 54509,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:40:50.101Z",
+      "agent": "Tirion",
+      "subject": "b4e873c",
+      "outcome": "succeeded (exit 0)",
+      "durationMs": 49742,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:41:41.823Z",
+      "agent": "crew job: gate",
+      "subject": "gym-pass b4e873c",
+      "outcome": "passed",
+      "durationMs": 78025,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:42:59.862Z",
+      "agent": "crew job: publish",
+      "subject": "gym-pass b4e873c",
+      "outcome": "published",
+      "durationMs": 17197,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:43:17.069Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass b4e873c",
+      "outcome": "waiting",
+      "durationMs": 6184,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:45:03.459Z",
+      "agent": "crew job: sonar",
+      "subject": "gym-pass b4e873c",
+      "outcome": "passed",
+      "durationMs": 10374,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T10:45:13.843Z",
+      "agent": "crew job: merge",
+      "subject": "gym-pass b4e873c",
+      "outcome": "merged",
+      "durationMs": 27428,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T12:20:35.072Z",
+      "agent": "crew job: recheck",
+      "subject": "gym-pass 2027-10-30",
+      "outcome": "done",
+      "durationMs": 3393,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T12:20:38.476Z",
+      "agent": "crew job: bisect",
+      "subject": "gym-pass 2027-10-30",
+      "outcome": "done",
+      "durationMs": 19615,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T12:31:21.031Z",
+      "agent": "crew job: rebisect",
+      "subject": "gym-pass b0fbb21",
+      "outcome": "done",
+      "durationMs": 22170,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T12:31:43.215Z",
+      "agent": "crew job: diagnose",
+      "subject": "gym-pass b0fbb21",
+      "outcome": "parked",
+      "durationMs": 9073,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T12:31:45.895Z",
+      "agent": "Detective",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 6365,
+      "tokens": 2209,
+      "costUsd": 0.005762
+    },
+    {
+      "at": "2026-12-22T12:31:52.302Z",
+      "agent": "crew job: end",
+      "subject": "gym-pass b0fbb21",
+      "outcome": "done",
+      "durationMs": 15,
+      "tokens": null,
+      "costUsd": null
+    },
+    {
+      "at": "2026-12-22T15:22:04.041Z",
+      "agent": "Editor",
+      "subject": "–",
+      "outcome": "finished",
+      "durationMs": 3112,
+      "tokens": 6094,
+      "costUsd": 0.013492
+    },
+    {
+      "at": "2026-12-22T16:07:21.260Z",
+      "agent": "crew job: recheck",
+      "subject": "harmonic-beacon 2028-12-10",
+      "outcome": "done",
+      "durationMs": 3602,
+      "tokens": null,
+      "costUsd": null
+    }
+  ],
+  "futureAgi": false
+}

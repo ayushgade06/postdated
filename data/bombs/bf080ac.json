@@ -1,0 +1,135 @@
+{
+  "id": "bf080ac",
+  "target": "gym-pass",
+  "breakUtc": "2028-01-01T00:00:00Z",
+  "endUtc": null,
+  "status": "needs_human",
+  "tests": 1,
+  "cause": "weekCode prefixes the calendar year (getUTCFullYear) to an ISO week number. On 2028-01-01 the date still belongs to ISO week 52 of 2027, so it is coded 2028-W52 and sorts after 2028-W01 for the next week. It should use the ISO week-year, i.e. the year of the Thursday of that week.",
+  "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/5",
+  "mergedAt": null,
+  "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKc13AM0lCNgSXoKKzi",
+  "shift": "s-20261222-065212",
+  "class": "rollover",
+  "file": "src/card.js",
+  "line": 21,
+  "inTest": false,
+  "strategy": "inject_clock",
+  "confidence": 0.95,
+  "dismissReason": null,
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2028-01-01T00:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2028-01-01T00:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2027-12-31T23:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2028-01-01T00:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "next week's card code sorts after this week's",
+      "message": "2028-W52 should sort before 2028-W01"
+    }
+  ],
+  "tries": [
+    {
+      "number": 1,
+      "outcome": "diff",
+      "reason": null,
+      "filesChanged": 1,
+      "linesChanged": 14,
+      "touchesProduct": true,
+      "startedAt": "2026-12-22T08:20:49.936Z",
+      "finishedAt": "2026-12-22T08:21:28.797Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "PASSED",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "gates": {
+    "try": 1,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G2",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G3",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G4",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G5",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not built yet"
+      },
+      {
+        "id": "G7",
+        "result": "PASSED",
+        "detail": ""
+      }
+    ]
+  },
+  "diff": "diff --git a/src/card.js b/src/card.js\nindex 7cb4cdf..7fc576c 100644\n--- a/src/card.js\n+++ b/src/card.js\n@@ -1,5 +1,13 @@\n const DAY_MS = 86_400_000;\n \n+/** ISO 8601 week-year of a UTC date: the year of the Thursday of its week. */\n+export function isoWeekYear(date) {\n+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));\n+  const weekday = d.getUTCDay() || 7;\n+  d.setUTCDate(d.getUTCDate() + 4 - weekday);\n+  return d.getUTCFullYear();\n+}\n+\n /** ISO 8601 week number (1-53) of a UTC date. */\n export function isoWeek(date) {\n   const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));\n@@ -11,10 +19,8 @@ export function isoWeek(date) {\n \n /**\n  * Week code printed on a member card, like `2027-W05`.\n- * PLANTED BUG (bomb 3): uses the calendar year instead of the ISO week-year,\n- * so the first days of January that still belong to the last ISO week of the\n- * previous year get codes like `2027-W53`.\n+ * Uses the ISO week-year so codes always sort chronologically across new year.\n  */\n export function weekCode(date) {\n-  return `${date.getUTCFullYear()}-W${String(isoWeek(date)).padStart(2, \"0\")}`;\n+  return `${isoWeekYear(date)}-W${String(isoWeek(date)).padStart(2, \"0\")}`;\n }\n"
+}

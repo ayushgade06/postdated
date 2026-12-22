@@ -1,0 +1,755 @@
+/* Postdated: a printed wall calendar that an agent crew stamps overnight. */
+
+@font-face {
+  font-family: "Big Shoulders Display";
+  src: url("fonts/big-shoulders-display-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Special Elite";
+  src: url("fonts/special-elite-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --paper: #ffffff;
+  --ink: #1b1b1f;
+  --red: #c8102e;
+  --blue: #1f4e9e;
+  --pencil: #6b6b73;
+  --numerals: "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --type: "Special Elite", "Courier New", monospace;
+  --serif: "Newsreader", Georgia, serif;
+}
+
+* {
+  box-sizing: border-box;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  margin: 0 auto;
+  max-width: 1320px;
+  padding: 0 1.25rem 3rem;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+a {
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.skip {
+  position: absolute;
+  left: -9999px;
+}
+.skip:focus {
+  left: 1rem;
+  top: 1rem;
+  background: var(--paper);
+  padding: 0.25rem 0.5rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- header */
+
+.masthead-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  border-bottom: 3px solid var(--ink);
+  padding: 1rem 0 0.5rem;
+}
+.brand {
+  margin: 0;
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 2.4rem;
+  letter-spacing: 0.12em;
+  line-height: 1;
+}
+.brand a {
+  text-decoration: none;
+}
+.masthead-bar ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.2rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.masthead-bar nav a {
+  font-family: var(--type);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.masthead-bar nav a[aria-current="page"] {
+  border-bottom-color: var(--ink);
+}
+.shift-line {
+  margin: 0 0 0 auto;
+  font-family: var(--type);
+  font-size: 0.95rem;
+}
+
+.recording {
+  font-family: var(--type);
+  border: 2px solid var(--ink);
+  padding: 0.4rem 0.75rem;
+  margin: 1rem 0 0;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.recording[hidden] {
+  display: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  padding: 0.2rem 0.75rem;
+  cursor: pointer;
+}
+
+.notice {
+  font-family: var(--type);
+  border-left: 4px solid var(--ink);
+  padding: 0.25rem 0.75rem;
+}
+.notice.error {
+  border-left-color: var(--red);
+}
+code {
+  font-family: var(--type);
+}
+
+/* ------------------------------------------------------------- the year map */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 1.25rem 0 0;
+  border-bottom: 2px solid var(--ink);
+}
+.tabs button {
+  border: 2px solid var(--ink);
+  border-bottom: none;
+  margin-right: -2px;
+  font-family: var(--type);
+  padding: 0.3rem 0.9rem;
+}
+.tabs button[aria-selected="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.tonight {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 1rem 0;
+  border-bottom: 1px solid var(--ink);
+}
+.tonight div {
+  padding: 0.25rem 0.5rem 0.5rem;
+  border-left: 1px solid var(--ink);
+}
+.tonight div:first-child {
+  border-left: none;
+  padding-left: 0;
+}
+.tonight dt {
+  font-family: var(--type);
+  font-size: 0.9rem;
+}
+.tonight dd {
+  margin: 0;
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: clamp(2.5rem, 7vw, 5rem);
+  line-height: 1;
+}
+.tonight .needs dd {
+  color: var(--red);
+}
+.tonight .alarm dd {
+  color: var(--pencil);
+}
+
+.state-line {
+  font-family: var(--type);
+}
+.state-line.proud {
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 2.2rem;
+  color: var(--blue);
+}
+
+.year-switch {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-family: var(--type);
+  margin: 0.75rem 0;
+}
+.year-switch button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.year-title {
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 3.5rem;
+  margin: 0.5rem 0;
+  line-height: 1;
+}
+
+.months {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3rem 1.25rem;
+  margin-top: 3rem;
+}
+.month-cell {
+  position: relative;
+}
+.month-cell .year-title {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  font-size: 2.2rem;
+  margin: 0 0 0.2rem;
+}
+@media (max-width: 1100px) {
+  .months {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .months {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tonight {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tonight div:nth-child(odd) {
+    border-left: none;
+    padding-left: 0;
+  }
+}
+
+table.month {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+table.month caption {
+  text-align: left;
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 1.6rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-bottom: 2px solid var(--ink);
+}
+table.month th {
+  font-family: var(--type);
+  font-weight: 400;
+  font-size: 0.75rem;
+  padding: 0.2rem 0;
+}
+table.month th.sun {
+  color: var(--red);
+}
+table.month td {
+  padding: 1px;
+  height: 3.1rem;
+  vertical-align: top;
+}
+
+.day {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 3rem;
+  padding: 0.1rem 0.25rem;
+  border: 1px solid var(--ink);
+  text-align: left;
+  overflow: hidden;
+  cursor: default;
+}
+.day.out {
+  border-color: transparent;
+}
+.day .num {
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 1.45rem;
+  line-height: 1;
+}
+.day.sun .num {
+  color: var(--red);
+}
+.day .mark {
+  position: absolute;
+  right: 0.2rem;
+  bottom: 0.15rem;
+  width: 1.4rem;
+  height: 1.4rem;
+}
+.day .count {
+  position: absolute;
+  left: 0.25rem;
+  bottom: 0.1rem;
+  font-family: var(--type);
+  font-size: 0.7rem;
+  color: var(--red);
+}
+.day.s-not_tested {
+  border-color: var(--pencil);
+}
+.day.s-not_tested .num {
+  color: var(--pencil);
+}
+.day.s-running {
+  border: 2px dashed var(--pencil);
+}
+.day.s-passed .mark {
+  color: var(--blue);
+}
+.day.s-failed,
+.day.s-fixed {
+  cursor: pointer;
+}
+.day.s-failed .mark,
+.day.s-fixed .mark {
+  color: var(--red);
+}
+.day.s-false_alarm {
+  border-color: var(--pencil);
+  cursor: pointer;
+}
+.day.s-false_alarm .num {
+  color: var(--pencil);
+}
+.day.s-false_alarm .mark,
+.day.s-void .mark {
+  color: var(--ink);
+}
+.day.s-false_alarm .mark {
+  font-size: 1.7rem;
+  color: var(--pencil);
+}
+.day.s-void .mark {
+  font-family: var(--type);
+  font-size: 1.2rem;
+  line-height: 1.4rem;
+  text-align: center;
+  color: var(--ink);
+}
+.stamp {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  transform: translate(-50%, -50%) rotate(-14deg);
+  font-family: var(--type);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--blue);
+  border: 2px solid var(--blue);
+  padding: 0 0.2rem;
+  background: transparent;
+  pointer-events: none;
+}
+.stamp.landing {
+  animation: land 180ms ease-out;
+}
+@keyframes land {
+  from {
+    transform: translate(-50%, -50%) rotate(-14deg) scale(1.8);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(-14deg) scale(1);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stamp.landing {
+    animation: none;
+  }
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  font-family: var(--type);
+  font-size: 0.85rem;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ticker {
+  font-family: var(--type);
+  border-top: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  padding: 0.4rem 0;
+  margin: 1.5rem 0 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.restart-strip {
+  font-family: var(--type);
+  background: var(--ink);
+  color: var(--paper);
+  padding: 0.4rem 0.75rem;
+  margin: 1rem 0 0;
+}
+
+/* ------------------------------------------------------------- the postdate */
+
+.paper {
+  margin-top: 1.5rem;
+}
+.paper-head {
+  text-align: center;
+  border-bottom: 4px double var(--ink);
+  padding-bottom: 0.5rem;
+}
+.paper-title {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: clamp(2.6rem, 8vw, 5.5rem);
+  margin: 0;
+  line-height: 1;
+}
+.paper-date {
+  font-family: var(--type);
+  font-size: 1.15rem;
+  margin: 0.4rem 0 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  padding: 0.2rem 0;
+}
+.paper-delivered {
+  font-size: 0.8rem;
+  color: var(--pencil);
+  margin: 0.25rem 0 0;
+}
+.paper h1 {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: clamp(1.8rem, 4vw, 3rem);
+  line-height: 1.1;
+  margin: 1rem 0 0.5rem;
+}
+.paper .lead {
+  font-size: 1.25rem;
+}
+.columns {
+  column-count: 3;
+  column-gap: 2rem;
+  column-rule: 1px solid var(--ink);
+}
+.columns section {
+  break-inside: avoid;
+  margin-bottom: 1.25rem;
+}
+@media (max-width: 1000px) {
+  .columns {
+    column-count: 2;
+  }
+}
+@media (max-width: 640px) {
+  .columns {
+    column-count: 1;
+  }
+}
+.paper h2 {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 1.2rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid var(--ink);
+  margin: 0 0 0.4rem;
+}
+.weather {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  border: 1px solid var(--ink);
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.w-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-left: 1px solid var(--ink);
+  font-family: var(--type);
+  font-size: 0.9rem;
+  padding: 0.3rem 0.1rem;
+  min-width: 0;
+}
+.w-cell:first-child {
+  border-left: none;
+}
+.weather .w-month {
+  color: var(--ink);
+}
+.weather .w-mark {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+.weather .w-word {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.weather .storm {
+  color: var(--red);
+}
+.weather .clear {
+  color: var(--blue);
+}
+.weather .false-alarm,
+.weather .off {
+  color: var(--pencil);
+}
+@media (max-width: 760px) {
+  .weather {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .w-cell:nth-child(7) {
+    border-left: none;
+  }
+  .w-cell:nth-child(n + 7) {
+    border-top: 1px solid var(--ink);
+  }
+}
+.weather-legend {
+  font-family: var(--type);
+  font-size: 0.85rem;
+  margin: 0 0 1rem;
+}
+.nowrap {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.needs-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.needs-item {
+  border-bottom: 1px solid var(--ink);
+  padding: 0.3rem 0;
+}
+.needs-item > p {
+  margin: 0 0 0.2rem;
+}
+.needs-head {
+  font-family: var(--type);
+  font-size: 0.9rem;
+}
+table.plug th {
+  width: 50%;
+}
+.plug-bad {
+  color: var(--red);
+}
+table.plain {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92rem;
+}
+table.plain th,
+table.plain td {
+  border-bottom: 1px solid var(--ink);
+  text-align: left;
+  padding: 0.2rem 0.3rem;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+table.plain th {
+  font-family: var(--type);
+  font-weight: 400;
+  overflow-wrap: normal;
+}
+.corrections li {
+  margin-bottom: 0.25rem;
+}
+.numbers {
+  font-family: var(--type);
+}
+.byline {
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+/* ------------------------------------------------------------- bomb page */
+
+.cause {
+  font-family: var(--serif);
+  font-size: 1.6rem;
+  line-height: 1.25;
+}
+.before-after {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 2px solid var(--ink);
+  max-width: 44rem;
+}
+.before-after div {
+  padding: 0.5rem 0.75rem;
+}
+.before-after div + div {
+  border-left: 2px solid var(--ink);
+}
+.before-after .t {
+  font-family: var(--numerals);
+  font-weight: 700;
+  font-size: 1.6rem;
+}
+.before-after .passed {
+  color: var(--blue);
+}
+.before-after .failed {
+  color: var(--red);
+}
+.diff {
+  font-family: "Courier New", monospace;
+  font-size: 0.85rem;
+  border: 1px solid var(--ink);
+  padding: 0.5rem;
+  overflow-x: auto;
+  white-space: pre;
+}
+.diff .add {
+  color: var(--blue);
+}
+.diff .del {
+  color: var(--red);
+}
+.gates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  list-style: none;
+  padding: 0;
+}
+.gates li {
+  border: 2px solid currentColor;
+  padding: 0.3rem 0.5rem;
+  font-family: var(--type);
+  max-width: 15rem;
+  transform: rotate(-2deg);
+}
+.gates li:nth-child(even) {
+  transform: rotate(1.5deg);
+}
+.gates .PASSED {
+  color: var(--blue);
+}
+.gates .FAILED {
+  color: var(--red);
+}
+.gates .NOT {
+  color: var(--pencil);
+}
+.gates small {
+  display: block;
+  color: var(--ink);
+  font-size: 0.75rem;
+}
+
+/* ------------------------------------------------------------- print */
+
+@media print {
+  body {
+    max-width: none;
+    padding: 0;
+  }
+  nav,
+  .skip,
+  .tabs,
+  .year-switch,
+  .ticker,
+  .restart-strip,
+  .recording button,
+  .copy {
+    display: none;
+  }
+  .months {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+  table.month td {
+    height: 2.2rem;
+  }
+  .day {
+    min-height: 2.1rem;
+  }
+  .columns {
+    column-count: 2;
+  }
+  a {
+    text-decoration: none;
+  }
+  .stamp.landing {
+    animation: none;
+  }
+}

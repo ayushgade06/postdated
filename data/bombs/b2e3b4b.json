@@ -1,0 +1,87 @@
+{
+  "id": "b2e3b4b",
+  "target": "harmonic-beacon",
+  "breakUtc": "2027-04-09T12:00:00Z",
+  "endUtc": null,
+  "status": "dismissed",
+  "tests": 1,
+  "cause": null,
+  "pullRequest": null,
+  "mergedAt": null,
+  "sonarIssue": null,
+  "shift": "s-20261222-065212",
+  "class": null,
+  "file": null,
+  "line": null,
+  "inTest": null,
+  "strategy": null,
+  "confidence": null,
+  "dismissReason": "passes on re-run",
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": null
+    },
+    {
+      "number": 2,
+      "breakUtc": null
+    }
+  ],
+  "before": {
+    "atUtc": "2027-04-09T11:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-04-09T12:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "src/app/session/[id]/__tests__/page.test.tsx > applies authoritative 6→9→12 capacity heartbeats without reconnecting or replacing the room",
+      "message": "Unable to find role=\"heading\" and name \"Test Session\"\n\nIgnored nodes: comments, script, style\n[36m<body>[39m\n  [36m<div>[39m\n    [36m<a[39m\n      [33mhref[39m=[32m\"/away\"[39m\n    [36m>[39m\n      [0mGlobal exit[0m\n    [36m</a>[39m\n    [36m<main[39m\n      [33mclass[39m=[32m\"event-shell\"[39m\n    [36m>[39m\n      [36m<div[39m\n        [33mclass[39m=[32m\"relative z-10 flex min-h-screen items-center justify-center\"[39m\n      [36m>[39m\n        [36m<div[39m\n          [33mclass[39m=[32m\"terminal-state\"[39m"
+    }
+  ],
+  "tries": [],
+  "gates": {
+    "try": null,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G2",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G3",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G4",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G5",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G7",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      }
+    ]
+  },
+  "diff": null
+}

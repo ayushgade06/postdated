@@ -1,0 +1,230 @@
+{
+  "id": "bbfdc2d",
+  "target": "harmonic-beacon",
+  "breakUtc": "2027-08-05T00:00:00Z",
+  "endUtc": null,
+  "status": "merged",
+  "tests": 13,
+  "cause": "The ticketRow fixture hard-codes expiresAt to 2027-08-05T00:00:00.000Z (and the seeded web session uses the same date). Once the clock reaches that instant the ticket is expired, so every login returns 401 and the auth helper tests fail the same way.",
+  "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2",
+  "mergedAt": "2026-12-22T08:55:03Z",
+  "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-harmonic-beacon-webapp&open=AaKcoDB8FasSVWSF-HMn",
+  "shift": "s-20261222-065212",
+  "class": "fixed_date",
+  "file": "src/app/api/auth/ticket/__tests__/route.test.ts",
+  "line": 36,
+  "inTest": true,
+  "strategy": "derive_from_clock",
+  "confidence": 0.93,
+  "dismissReason": null,
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-08-05T00:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-08-05T00:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2027-08-04T23:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-08-05T00:00:00Z",
+    "state": "failed",
+    "failedTests": 13
+  },
+  "failingTests": [
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > answers 429 after twenty failed attempts from one client address",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > binds a provider ticket once to the opaque Account subject, never the email snapshot",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > binds the ticket on first use and returns the secure hb_session cookie",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > does not spend the budget on successful logins",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > keeps the code and the email out of both success and failure logs",
+      "message": "expected '[auth] ticket login rejected: reason=…' to contain 'ticket-1'"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > lets both concurrent requests in when they carry the same normalized email",
+      "message": "expected [ 401, 401 ] to deeply equal [ 200, 200 ]"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > lets exactly one of two concurrent first-use requests win",
+      "message": "expected [ 401, 401 ] to deeply equal [ 200, 401 ]"
+    },
+    {
+      "id": "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > normalizes the bound email so a refresh and a later login both work",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/lib/__tests__/auth.test.ts > requireAttendee > admits a ticket holder",
+      "message": "expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false, ok: false, redirected: false, type: 'default', url: '' } to be null"
+    },
+    {
+      "id": "src/lib/__tests__/auth.test.ts > requirePrincipal > resolves an attendee cookie into its ticket",
+      "message": "expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false, ok: false, redirected: false, type: 'default', url: '' } to be null"
+    },
+    {
+      "id": "src/lib/__tests__/auth.test.ts > requireSessionAccess > admits the attendee whose ticket names the event",
+      "message": "expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false, ok: false, redirected: false, type: 'default', url: '' } to be null"
+    },
+    {
+      "id": "src/lib/__tests__/auth.test.ts > requireSessionAccess > refuses a Session 1 ticket at Session 2's room",
+      "message": "expected 401 to be 403 // Object.is equality"
+    },
+    {
+      "id": "src/lib/__tests__/auth.test.ts > requireStaff > refuses an attendee reaching for an operator route",
+      "message": "expected 401 to be 403 // Object.is equality"
+    }
+  ],
+  "tries": [
+    {
+      "number": 1,
+      "outcome": "diff",
+      "reason": "G4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireAttendee > admits a ticket holder: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requirePrincipal > resolves an attendee cookie into its ticket: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireSessionAccess > admits the attendee whose ticket names the event: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireSessionAccess > refuses a Session 1 ticket at Session 2's room: expected 401 to be 403 // Object.is equality\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireStaff > refuses an attendee reaching for an operator route: expected 401 to be 403 // Object.is equality",
+      "filesChanged": 2,
+      "linesChanged": 8,
+      "touchesProduct": false,
+      "startedAt": "2026-12-22T07:21:44.154Z",
+      "finishedAt": "2026-12-22T07:22:31.848Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "FAILED",
+          "detail": "G4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireAttendee > admits a ticket holder: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requirePrincipal > resolves an attendee cookie into its ticket: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireSessionAccess > admits the attendee whose ticket names the event: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireSessionAccess > refuses a Session 1 ticket at Session 2's room: expected 401 to be 403 // Object.is equality\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireStaff > refuses an attendee reaching for an operator route: expected 401 to be 403 // Object.is equality"
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "NOT RUN",
+          "detail": "not reached"
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "outcome": "diff",
+      "reason": null,
+      "filesChanged": 2,
+      "linesChanged": 12,
+      "touchesProduct": false,
+      "startedAt": "2026-12-22T08:01:28.294Z",
+      "finishedAt": "2026-12-22T08:02:13.780Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "PASSED",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "gates": {
+    "try": 2,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G2",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G3",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G4",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G5",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not built yet"
+      },
+      {
+        "id": "G7",
+        "result": "PASSED",
+        "detail": ""
+      }
+    ]
+  },
+  "diff": "diff --git a/src/app/api/auth/ticket/__tests__/route.test.ts b/src/app/api/auth/ticket/__tests__/route.test.ts\nindex 26df39e..1dbbbbe 100644\n--- a/src/app/api/auth/ticket/__tests__/route.test.ts\n+++ b/src/app/api/auth/ticket/__tests__/route.test.ts\n@@ -18,6 +18,7 @@ const OTHER_CODE = 'HB26-ZZZZ-0000-9YQT';\n const EMAIL = 'ana@example.com';\n const NAME = 'Ana';\n const CLIENT = '203.0.113.9';\n+const oneYearFromNow = () => new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);\n \n type EntitlementRow = {\n     id: string;\n@@ -46,7 +47,7 @@ function ticketRow(overrides: Partial<EntitlementRow> = {}): EntitlementRow {\n         accountId: null,\n         accountIssuer: null,\n         boundAt: null,\n-        expiresAt: new Date('2027-08-05T00:00:00.000Z'),\n+        expiresAt: oneYearFromNow(),\n         revokedAt: null,\n         ...overrides,\n     };\n@@ -360,7 +361,7 @@ describe('POST /api/auth/ticket', () => {\n             }),\n         ], [{\n             tokenDigest: digestSessionToken(accountToken),\n-            expiresAt: new Date('2027-08-05T00:00:00.000Z'),\n+            expiresAt: oneYearFromNow(),\n             accountIssuer: issuer,\n             accountSubject: 'acct_opaque_123',\n             accountSessionId: 'central-device-sid',\ndiff --git a/src/lib/__tests__/auth.test.ts b/src/lib/__tests__/auth.test.ts\nindex 5320120..68c8b6a 100644\n--- a/src/lib/__tests__/auth.test.ts\n+++ b/src/lib/__tests__/auth.test.ts\n@@ -144,6 +144,7 @@ describe('requireRole', () => {\n  */\n \n const ATTENDEE_COOKIE = 'attendee-cookie-value';\n+const oneYearFromNow = () => new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);\n \n function mountRequest(webSessionRow: Record<string, unknown> | null, cookie = ATTENDEE_COOKIE) {\n     const prisma = {\n@@ -170,7 +171,7 @@ async function attendeeRow(entitlement: Record<string, unknown> = {}) {\n     return {\n         id: 'web-session-1',\n         tokenDigest: await digestOf(ATTENDEE_COOKIE),\n-        expiresAt: new Date('2036-08-09T00:00:00.000Z'),\n+        expiresAt: oneYearFromNow(),\n         revokedAt: null,\n         staffUser: null,\n         ticketEntitlement: {\n@@ -179,7 +180,7 @@ async function attendeeRow(entitlement: Record<string, unknown> = {}) {\n             tier: 'GLOBAL_SOUTH',\n             codeLastFour: '4XZP',\n             state: 'BOUND',\n-            expiresAt: new Date('2027-08-05T00:00:00.000Z'),\n+            expiresAt: oneYearFromNow(),\n             revokedAt: null,\n             ...entitlement,\n         },\n@@ -190,7 +191,7 @@ async function staffRow(role: string, disabledAt: Date | null = null) {\n     return {\n         id: 'web-session-2',\n         tokenDigest: await digestOf(ATTENDEE_COOKIE),\n-        expiresAt: new Date('2036-08-09T00:00:00.000Z'),\n+        expiresAt: oneYearFromNow(),\n         revokedAt: null,\n         staffUser: { id: 'user-1', role, disabledAt },\n         ticketEntitlement: null,\n"
+}

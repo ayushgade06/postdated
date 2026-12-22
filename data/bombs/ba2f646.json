@@ -1,0 +1,87 @@
+{
+  "id": "ba2f646",
+  "target": "harmonic-beacon",
+  "breakUtc": "2026-12-31T12:00:00Z",
+  "endUtc": null,
+  "status": "dismissed",
+  "tests": 1,
+  "cause": null,
+  "pullRequest": null,
+  "mergedAt": null,
+  "sonarIssue": null,
+  "shift": "s-20261222-065212",
+  "class": null,
+  "file": null,
+  "line": null,
+  "inTest": null,
+  "strategy": null,
+  "confidence": null,
+  "dismissReason": "passes on re-run",
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": null
+    },
+    {
+      "number": 2,
+      "breakUtc": null
+    }
+  ],
+  "before": {
+    "atUtc": "2026-12-31T11:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2026-12-31T12:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "src/lib/__tests__/livekit-target-monitor.test.ts > LiveKit target-side monitor > writes bounded, credential-free target telemetry and a final summary",
+      "message": "expected { available: false, …(2) } to match object { name: 'beacon-app', …(9) }\n(1 matching property omitted from actual)"
+    }
+  ],
+  "tries": [],
+  "gates": {
+    "try": null,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G2",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G3",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G4",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G5",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G7",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      }
+    ]
+  },
+  "diff": null
+}

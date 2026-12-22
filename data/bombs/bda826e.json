@@ -1,0 +1,87 @@
+{
+  "id": "bda826e",
+  "target": "gym-pass",
+  "breakUtc": "2027-01-21T06:57:58Z",
+  "endUtc": null,
+  "status": "dismissed",
+  "tests": 1,
+  "cause": null,
+  "pullRequest": null,
+  "mergedAt": null,
+  "sonarIssue": null,
+  "shift": "s-20261222-065212",
+  "class": null,
+  "file": null,
+  "line": null,
+  "inTest": null,
+  "strategy": null,
+  "confidence": null,
+  "dismissReason": "instant moves with the start time: 2027-01-21T06:57:58Z, then 2027-01-21T07:15:46Z",
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-01-21T06:57:58Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-01-21T07:15:46Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2027-01-21T06:57:57Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-01-21T06:57:58Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "a file written just now is fresh for 30 days",
+      "message": "Expected values to be strictly equal:false !== true"
+    }
+  ],
+  "tries": [],
+  "gates": {
+    "try": null,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G2",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G3",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G4",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G5",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G7",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      }
+    ]
+  },
+  "diff": null
+}

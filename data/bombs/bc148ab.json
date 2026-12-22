@@ -1,0 +1,87 @@
+{
+  "id": "bc148ab",
+  "target": "harmonic-beacon",
+  "breakUtc": "2028-12-10T12:00:00Z",
+  "endUtc": null,
+  "status": "dismissed",
+  "tests": 1,
+  "cause": null,
+  "pullRequest": null,
+  "mergedAt": null,
+  "sonarIssue": null,
+  "shift": "s-20261222-065212",
+  "class": null,
+  "file": null,
+  "line": null,
+  "inTest": null,
+  "strategy": null,
+  "confidence": null,
+  "dismissReason": "passes on re-run",
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": null
+    },
+    {
+      "number": 2,
+      "breakUtc": null
+    }
+  ],
+  "before": {
+    "atUtc": "2028-12-10T11:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2028-12-10T12:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "src/components/session/__tests__/ThumbnailSender.test.tsx > ThumbnailSender > switches the tapestry camera explicitly without requesting or changing audio",
+      "message": "Unable to find an accessible element with the role \"button\" and name \"Switch to front camera\"\n\nHere are the accessible roles:\n\n  button:\n\n  Name \"Switching camera…\":\n  [36m<button[39m\n    [33maria-busy[39m=[32m\"true\"[39m\n    [33mclass[39m=[32m\"inline-flex min-h-11 items-center px-2 text-xs text-[var(--gold)] underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cyan)]\"[39m\n    [33mdisabled[39m=[32m\"\"[39m\n    [33mtype[39m=[32m\"button\"[39m\n  [36m/>[39m\n\n  Na"
+    }
+  ],
+  "tries": [],
+  "gates": {
+    "try": null,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G2",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G3",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G4",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G5",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G7",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      }
+    ]
+  },
+  "diff": null
+}

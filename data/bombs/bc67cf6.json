@@ -1,0 +1,182 @@
+{
+  "id": "bc67cf6",
+  "target": "gym-pass",
+  "breakUtc": "2027-03-01T00:00:00Z",
+  "endUtc": null,
+  "status": "needs_human",
+  "tests": 1,
+  "cause": "annualExpiry adds a fixed 365 days to the purchase time. When the following year contains 29 Feb (purchases from 2027-03-01 to 2028-03-01), the expiry lands one day early instead of on the same calendar day next year.",
+  "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/4",
+  "mergedAt": null,
+  "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKcxNB3xf2QhHOD8JEG",
+  "shift": "s-20261222-065212",
+  "class": "leap_day",
+  "file": "src/renew.js",
+  "line": 9,
+  "inTest": false,
+  "strategy": "derive_from_clock",
+  "confidence": 0.93,
+  "dismissReason": null,
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-03-01T00:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-03-01T00:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2027-02-28T23:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-03-01T00:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "an annual pass expires on the same day next year",
+      "message": "Expected values to be strictly deep-equal:+ actual - expected  [-   2,    1,+   29  ]"
+    }
+  ],
+  "tries": [
+    {
+      "number": 1,
+      "outcome": "diff",
+      "reason": "G3: still fails at 2028-02-29T12:00:00Z: an annual pass expires on the same day next year: Expected values to be strictly deep-equal:+ actual - expected  [    1,+   28-   29  ]",
+      "filesChanged": 1,
+      "linesChanged": 14,
+      "touchesProduct": true,
+      "startedAt": "2026-12-22T08:01:01.735Z",
+      "finishedAt": "2026-12-22T08:01:34.428Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "FAILED",
+          "detail": "G3: still fails at 2028-02-29T12:00:00Z: an annual pass expires on the same day next year: Expected values to be strictly deep-equal:+ actual - expected  [    1,+   28-   29  ]"
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "NOT RUN",
+          "detail": "not reached"
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "outcome": "diff",
+      "reason": null,
+      "filesChanged": 2,
+      "linesChanged": 12,
+      "touchesProduct": true,
+      "startedAt": "2026-12-22T08:06:23.943Z",
+      "finishedAt": "2026-12-22T08:07:06.181Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "PASSED",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "gates": {
+    "try": 2,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G2",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G3",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G4",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G5",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not built yet"
+      },
+      {
+        "id": "G7",
+        "result": "PASSED",
+        "detail": ""
+      }
+    ]
+  },
+  "diff": "diff --git a/src/renew.js b/src/renew.js\nindex 6541011..29c07c1 100644\n--- a/src/renew.js\n+++ b/src/renew.js\n@@ -5,5 +5,11 @@ const DAY_MS = 86_400_000;\n  * PLANTED BUG (bomb 4): a year is not always 365 days.\n  */\n export function annualExpiry(purchase) {\n-  return new Date(purchase.getTime() + 365 * DAY_MS);\n+  const expiry = new Date(purchase.getTime());\n+  expiry.setUTCFullYear(purchase.getUTCFullYear() + 1);\n+  // 29 Feb has no twin next year: expire on 28 Feb instead of rolling into March.\n+  if (expiry.getUTCMonth() !== purchase.getUTCMonth()) {\n+    expiry.setTime(expiry.getTime() - expiry.getUTCDate() * DAY_MS);\n+  }\n+  return expiry;\n }\ndiff --git a/test/renew.test.js b/test/renew.test.js\nindex 0d674b3..7cfe23c 100644\n--- a/test/renew.test.js\n+++ b/test/renew.test.js\n@@ -6,6 +6,10 @@ import { annualExpiry } from \"../src/renew.js\";\n // 2027-03-01T00:00:00Z until 2028-03-01T00:00:00Z, whose year holds 29 Feb.\n test(\"an annual pass expires on the same day next year\", () => {\n   const bought = new Date();\n+  // 29 Feb has no same day next year; buy on 28 Feb when today is a leap day.\n+  if (bought.getUTCMonth() === 1 && bought.getUTCDate() === 29) {\n+    bought.setUTCDate(28);\n+  }\n   const expiry = annualExpiry(bought);\n   assert.deepEqual([expiry.getUTCMonth(), expiry.getUTCDate()], [bought.getUTCMonth(), bought.getUTCDate()]);\n });\n"
+}

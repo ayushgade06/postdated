@@ -1,0 +1,309 @@
+{
+  "masthead": "Friday 1 January 2027",
+  "deliveredAt": "2026-12-22T15:22:07.179Z",
+  "shiftId": "s-20261222-065212",
+  "headline": "harmonic-beacon login tests would fail at 2027-01-01 00:00:00 UTC; fix merged",
+  "lead": "At 2027-01-01T00:00:00Z, harmonic-beacon fixtures with a hard-coded expiresAt would expire, so resolveRoomViewer would return 401 on every request. Pull request 1 is merged. A second fixture bomb in project-room, with a claim expiry at the same instant, is also merged via pull request 1.",
+  "writer": "editor",
+  "writerNote": "Written by the Editor (model anthropic:claude-sonnet-5-5); every number checked against the ledger.",
+  "weatherLine": "Red from 1 January.",
+  "facts": {
+    "shiftId": "s-20261222-065212",
+    "status": "finished",
+    "startedAt": "2026-12-22T06:52:12.543Z",
+    "endedAt": "2026-12-22T16:52:14.164Z",
+    "targets": [
+      "gym-pass",
+      "harmonic-beacon",
+      "project-room"
+    ],
+    "window": {
+      "firstDay": "2026-12-22",
+      "lastDay": "2028-12-30",
+      "days": 740
+    },
+    "days": {
+      "total": 2220,
+      "decided": 2220,
+      "void": 0,
+      "failing": 2140,
+      "falseAlarm": 39,
+      "neverDecided": 0,
+      "kept": 63,
+      "runTonight": 2157
+    },
+    "probes": 3284,
+    "probeSplit": {
+      "sweepAndPinning": 2701,
+      "timeGate": 583,
+      "interrupted": 2
+    },
+    "restarts": 1,
+    "restartTimes": [
+      "2026-12-22T13:14:36.479Z"
+    ],
+    "repeated": 0,
+    "bombs": {
+      "dismissed": 4,
+      "merged": 6,
+      "needs_human": 3,
+      "parked": 1
+    },
+    "plantedBombs": 7,
+    "tries": 13,
+    "merged": [
+      {
+        "bombId": "bc6f389",
+        "target": "harmonic-beacon",
+        "planted": false,
+        "breakUtc": "2027-01-01T00:00:00Z",
+        "tests": [
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > rejects a ticket bound to another session",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > rejects malformed cursor and limit with a 400",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > returns 404 for a nonexistent session without leaking anything",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > returns only public DTO fields, no-store, bounded at limit + 1",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > serves authorized staff the same public reading",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > answers 429 with Retry-After once the participant budget is spent",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > creates an ANONYMOUS contribution whose public DTO carries no name",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > creates with server-resolved identity and ignores any spoofed fields",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects a reused key with a different payload as 409",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects invalid body, visibility and idempotency key with 400s",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects malformed JSON and non-object payloads",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects staff — the audience feed is attendee-only",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects unauthenticated, cross-session and non-LIVE ticket sessions",
+          "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > replays an identical retry with 200 and the canonical row",
+          "src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts > GET /api/scheduled-sessions/[id]/tapestry/hands — read-only polling > bounds the historical hand query",
+          "src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts > GET /api/scheduled-sessions/[id]/tapestry/hands — read-only polling > performs zero writes across repeated polls"
+        ],
+        "cause": "The test fixtures use a hard-coded FUTURE = new Date('2027-01-01T00:00:00Z') as the expiresAt of the web session and ticket entitlement. Once the clock reaches that instant, resolveRoomViewer treats them as expired and returns 401 for every request. The same hard-coded constant is in the hands readonly test.",
+        "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/1",
+        "pullNumber": 1
+      },
+      {
+        "bombId": "bf1d0cd",
+        "target": "project-room",
+        "planted": false,
+        "breakUtc": "2027-01-01T00:00:00Z",
+        "tests": [
+          "tests/begin-scope-retry.test.js > a refused start is not restarted at a later revision under a new id",
+          "tests/begin-scope-retry.test.js > hosted MCP begin stops a different scope before start",
+          "tests/begin-scope-retry.test.js > lost claim response reconciles its receipt after a later revision without changing scope",
+          "tests/begin-scope-retry.test.js > stdio MCP over HTTP does not start a different active scope"
+        ],
+        "cause": "The test hard-codes the claim expiry as 2027-01-01T00:00:00.000Z. Once the clock reaches that instant the server rejects the claim with 'Claim expiry must be in the future', so the claim is never acquired and later steps read a null claim.",
+        "pullRequest": "https://github.com/ayushgade06/pd-project-room-2/pull/1",
+        "pullNumber": 1
+      },
+      {
+        "bombId": "b9a91d1",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-01T18:00:00Z",
+        "tests": [
+          "a recent visit is counted"
+        ],
+        "cause": "The test uses a hard-coded visit at 2026-12-01T18:00:00Z and compares it with the real clock (new Date()). The 90-day window ends at 2027-03-01T18:00:00Z, after which the visit is no longer recent and the count drops to 0. The product code in src/visits.js is correct.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/2",
+        "pullNumber": 2
+      },
+      {
+        "bombId": "bdeb118",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-14T09:30:00Z",
+        "tests": [
+          "a current pass is valid"
+        ],
+        "cause": "The test fixture hard-codes validUntil as 2027-03-14T09:30:00Z, and the test compares it with the real current time, so it fails once the clock reaches that instant. The product code is correct, since validity is exclusive of the end instant.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/3",
+        "pullNumber": 3
+      },
+      {
+        "bombId": "b4e873c",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-27T01:00:00Z",
+        "tests": [
+          "tomorrow's class starts at the same London hour"
+        ],
+        "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but on UK clock-change days (2027-03-28 and 2027-10-31) a local day is 23 or 25 hours, so the London hour shifts by one. The product code must add a calendar day in the target zone instead of a fixed 24 hours.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/6",
+        "pullNumber": 6
+      },
+      {
+        "bombId": "bbfdc2d",
+        "target": "harmonic-beacon",
+        "planted": false,
+        "breakUtc": "2027-08-05T00:00:00Z",
+        "tests": [
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > answers 429 after twenty failed attempts from one client address",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > binds a provider ticket once to the opaque Account subject, never the email snapshot",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > binds the ticket on first use and returns the secure hb_session cookie",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > does not spend the budget on successful logins",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > keeps the code and the email out of both success and failure logs",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > lets both concurrent requests in when they carry the same normalized email",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > lets exactly one of two concurrent first-use requests win",
+          "src/app/api/auth/ticket/__tests__/route.test.ts > POST /api/auth/ticket > normalizes the bound email so a refresh and a later login both work",
+          "src/lib/__tests__/auth.test.ts > requireAttendee > admits a ticket holder",
+          "src/lib/__tests__/auth.test.ts > requirePrincipal > resolves an attendee cookie into its ticket",
+          "src/lib/__tests__/auth.test.ts > requireSessionAccess > admits the attendee whose ticket names the event",
+          "src/lib/__tests__/auth.test.ts > requireSessionAccess > refuses a Session 1 ticket at Session 2's room",
+          "src/lib/__tests__/auth.test.ts > requireStaff > refuses an attendee reaching for an operator route"
+        ],
+        "cause": "The ticketRow fixture hard-codes expiresAt to 2027-08-05T00:00:00.000Z (and the seeded web session uses the same date). Once the clock reaches that instant the ticket is expired, so every login returns 401 and the auth helper tests fail the same way.",
+        "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2",
+        "pullNumber": 2
+      }
+    ],
+    "open": [
+      {
+        "bombId": "bdfb953",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-01-01T00:00:00Z",
+        "tests": 1
+      },
+      {
+        "bombId": "bc67cf6",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-01T00:00:00Z",
+        "tests": 1
+      },
+      {
+        "bombId": "b0fbb21",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-10-30T01:00:00Z",
+        "tests": 1
+      },
+      {
+        "bombId": "bf080ac",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2028-01-01T00:00:00Z",
+        "tests": 1
+      }
+    ],
+    "needsYou": [
+      {
+        "bombId": "bdfb953",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-01-01T00:00:00Z",
+        "status": "needs_human",
+        "nextStep": "Review pull request #1 and merge or close it: the fix changes product code.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/1",
+        "pullNumber": 1
+      },
+      {
+        "bombId": "bc67cf6",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-01T00:00:00Z",
+        "status": "needs_human",
+        "nextStep": "Review pull request #4 and merge or close it: the fix changes product code.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/4",
+        "pullNumber": 4
+      },
+      {
+        "bombId": "b0fbb21",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-10-30T01:00:00Z",
+        "status": "parked",
+        "nextStep": "Read the finding on its bomb page and fix it by hand.",
+        "pullRequest": null,
+        "pullNumber": null
+      },
+      {
+        "bombId": "bf080ac",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2028-01-01T00:00:00Z",
+        "status": "needs_human",
+        "nextStep": "Review pull request #5 and merge or close it: the fix changes product code.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/5",
+        "pullNumber": 5
+      }
+    ],
+    "inProgress": [],
+    "corrections": [
+      "False alarm on gym-pass (planted sample) at 2027-01-21T06:57:58Z dismissed: instant moves with the start time: 2027-01-21T06:57:58Z, then 2027-01-21T07:15:46Z.",
+      "Flaky on harmonic-beacon: 3 tests dismissed because they pass on re-run: src/lib/__tests__/livekit-target-monitor.test.ts > LiveKit target-side monitor > writes bounded, credential-free target telemetry and a final summary; src/app/session/[id]/__tests__/page.test.tsx > applies authoritative 6→9→12 capacity heartbeats without reconnecting or replacing the room; src/components/session/__tests__/ThumbnailSender.test.tsx > ThumbnailSender > switches the tapestry camera explicitly without requesting or changing audio.",
+      "Try 1 for bf1d0cd was rejected: G7 (quality gate condition new_reliability_rating failed and 1 more reason).",
+      "Try 1 for bc67cf6 was rejected: G3 (still fails on 2028-02-29: 1 test).",
+      "Try 1 for b4e873c was rejected: G7 (quality gate condition new_coverage failed).",
+      "Try 1 for bbfdc2d was rejected: G4 (still fails 100 years ahead: 5 tests).",
+      "The crew restarted at 13:14:36 UTC on 22 December 2026.",
+      "G6 was not run on any try: not built yet.",
+      "The full detail of each rejected try is on its bomb page and in the ledger."
+    ],
+    "weather": {
+      "year": 2027,
+      "months": [
+        {
+          "month": "2027-01",
+          "inWindow": true,
+          "firstBreak": "2027-01-01"
+        },
+        {
+          "month": "2027-02",
+          "inWindow": true,
+          "firstBreak": "2027-02-01"
+        },
+        {
+          "month": "2027-03",
+          "inWindow": true,
+          "firstBreak": "2027-03-01"
+        },
+        {
+          "month": "2027-04",
+          "inWindow": true,
+          "firstBreak": "2027-04-01"
+        },
+        {
+          "month": "2027-05",
+          "inWindow": true,
+          "firstBreak": "2027-05-01"
+        },
+        {
+          "month": "2027-06",
+          "inWindow": true,
+          "firstBreak": "2027-06-01"
+        },
+        {
+          "month": "2027-07",
+          "inWindow": true,
+          "firstBreak": "2027-07-01"
+        },
+        {
+          "month": "2027-08",
+          "inWindow": true,
+          "firstBreak": "2027-08-01"
+        },
+        {
+          "month": "2027-09",
+          "inWindow": true,
+          "firstBreak": "2027-09-01"
+        },
+        {
+          "month": "2027-10",
+          "inWindow": true,
+          "firstBreak": "2027-10-01"
+        },
+        {
+          "month": "2027-11",
+          "inWindow": true,
+          "firstBreak": "2027-11-01"
+        },
+        {
+          "month": "2027-12",
+          "inWindow": true,
+          "firstBreak": "2027-12-01"
+        }
+      ]
+    },
+    "modelSpendUsd": 0.1363
+  }
+}

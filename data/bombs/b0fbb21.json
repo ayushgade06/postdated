@@ -1,0 +1,87 @@
+{
+  "id": "b0fbb21",
+  "target": "gym-pass",
+  "breakUtc": "2027-10-30T01:00:00Z",
+  "endUtc": null,
+  "status": "parked",
+  "tests": 1,
+  "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but a local day is 23 or 25 hours on UK clock-change days. From 2027-10-30T01:00Z, when the next 24 hours cross the UK DST end, tomorrow's class lands one local hour off.",
+  "pullRequest": null,
+  "mergedAt": null,
+  "sonarIssue": null,
+  "shift": "s-20261222-065212",
+  "class": "time_zone",
+  "file": "src/classes.js",
+  "line": 8,
+  "inTest": false,
+  "strategy": "park",
+  "confidence": 0.9,
+  "dismissReason": "the Detective found no safe automatic fix",
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-10-30T01:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-10-30T01:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2027-10-30T00:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-10-30T01:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "tomorrow's class starts at the same London hour",
+      "message": "Expected values to be strictly equal:1 !== 2"
+    }
+  ],
+  "tries": [],
+  "gates": {
+    "try": null,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G2",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G3",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G4",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G5",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      },
+      {
+        "id": "G7",
+        "result": "NOT RUN",
+        "detail": "not reached"
+      }
+    ]
+  },
+  "diff": null
+}

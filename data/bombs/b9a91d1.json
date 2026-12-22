@@ -1,0 +1,135 @@
+{
+  "id": "b9a91d1",
+  "target": "gym-pass",
+  "breakUtc": "2027-03-01T18:00:00Z",
+  "endUtc": null,
+  "status": "merged",
+  "tests": 1,
+  "cause": "The test uses a hard-coded visit at 2026-12-01T18:00:00Z and compares it with the real clock (new Date()). The 90-day window ends at 2027-03-01T18:00:00Z, after which the visit is no longer recent and the count drops to 0. The product code in src/visits.js is correct.",
+  "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/2",
+  "mergedAt": "2026-12-22T08:09:00Z",
+  "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKcxN_hGl5p6JeAgS0s",
+  "shift": "s-20261222-065212",
+  "class": "rolling_window",
+  "file": "test/visits.test.js",
+  "line": 9,
+  "inTest": true,
+  "strategy": "derive_from_clock",
+  "confidence": 0.96,
+  "dismissReason": null,
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-03-01T18:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-03-01T18:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2027-03-01T17:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-03-01T18:00:00Z",
+    "state": "failed",
+    "failedTests": 1
+  },
+  "failingTests": [
+    {
+      "id": "a recent visit is counted",
+      "message": "Expected values to be strictly equal:0 !== 1"
+    }
+  ],
+  "tries": [
+    {
+      "number": 1,
+      "outcome": "diff",
+      "reason": null,
+      "filesChanged": 1,
+      "linesChanged": 6,
+      "touchesProduct": false,
+      "startedAt": "2026-12-22T08:01:36.610Z",
+      "finishedAt": "2026-12-22T08:02:42.653Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "PASSED",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "gates": {
+    "try": 1,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G2",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G3",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G4",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G5",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not built yet"
+      },
+      {
+        "id": "G7",
+        "result": "PASSED",
+        "detail": ""
+      }
+    ]
+  },
+  "diff": "diff --git a/test/visits.test.js b/test/visits.test.js\nindex 4918ee9..f6e0076 100644\n--- a/test/visits.test.js\n+++ b/test/visits.test.js\n@@ -5,6 +5,8 @@ import { recentVisits } from \"../src/visits.js\";\n // PLANTED BOMB 2 (rolling window, bug in the test): a fixed visit compared\n // with the real clock leaves the 90-day window at 2027-03-01T18:00:00Z.\n test(\"a recent visit is counted\", () => {\n-  const visits = [{ member: \"m-1\", at: \"2026-12-01T18:00:00Z\" }];\n-  assert.equal(recentVisits(visits, new Date()).length, 1);\n+  const now = new Date();\n+  const at = new Date(now.getTime() - 21 * 86_400_000).toISOString();\n+  const visits = [{ member: \"m-1\", at }];\n+  assert.equal(recentVisits(visits, now).length, 1);\n });\n"
+}

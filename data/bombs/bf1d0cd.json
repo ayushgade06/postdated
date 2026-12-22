@@ -1,0 +1,194 @@
+{
+  "id": "bf1d0cd",
+  "target": "project-room",
+  "breakUtc": "2027-01-01T00:00:00Z",
+  "endUtc": null,
+  "status": "merged",
+  "tests": 4,
+  "cause": "The test hard-codes the claim expiry as 2027-01-01T00:00:00.000Z. Once the clock reaches that instant the server rejects the claim with 'Claim expiry must be in the future', so the claim is never acquired and later steps read a null claim.",
+  "pullRequest": "https://github.com/ayushgade06/pd-project-room-2/pull/1",
+  "mergedAt": "2026-12-22T08:01:15Z",
+  "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-project-room-2&open=AaKcoKncTYcgwpVuaW4Q",
+  "shift": "s-20261222-065212",
+  "class": "fixed_date",
+  "file": "tests/begin-scope-retry.test.js",
+  "line": 10,
+  "inTest": true,
+  "strategy": "derive_from_clock",
+  "confidence": 0.95,
+  "dismissReason": null,
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-01-01T00:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-01-01T00:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2026-12-31T23:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-01-01T00:00:00Z",
+    "state": "failed",
+    "failedTests": 4
+  },
+  "failingTests": [
+    {
+      "id": "tests/begin-scope-retry.test.js > a refused start is not restarted at a later revision under a new id",
+      "message": "Claim expiry must be in the future"
+    },
+    {
+      "id": "tests/begin-scope-retry.test.js > hosted MCP begin stops a different scope before start",
+      "message": "Claim expiry must be in the future"
+    },
+    {
+      "id": "tests/begin-scope-retry.test.js > lost claim response reconciles its receipt after a later revision without changing scope",
+      "message": "Cannot read properties of null (reading 'paths')"
+    },
+    {
+      "id": "tests/begin-scope-retry.test.js > stdio MCP over HTTP does not start a different active scope",
+      "message": "Claim expiry must be in the future"
+    }
+  ],
+  "tries": [
+    {
+      "number": 1,
+      "outcome": "diff",
+      "reason": "G7: quality gate condition new_reliability_rating failed: 4 (GT 1)\nG7: new issue external_postdated:time-bomb at tests/begin-scope-retry.test.js:10: Time bomb: fails from 2027-01-01T00:00:00Z (4 tests). Postdated bomb bf1d0cd",
+      "filesChanged": 1,
+      "linesChanged": 2,
+      "touchesProduct": false,
+      "startedAt": "2026-12-22T07:09:46.566Z",
+      "finishedAt": "2026-12-22T07:11:01.580Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "FAILED",
+          "detail": "G7: quality gate condition new_reliability_rating failed: 4 (GT 1)\nG7: new issue external_postdated:time-bomb at tests/begin-scope-retry.test.js:10: Time bomb: fails from 2027-01-01T00:00:00Z (4 tests). Postdated bomb bf1d0cd"
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "outcome": "diff",
+      "reason": null,
+      "filesChanged": 1,
+      "linesChanged": 3,
+      "touchesProduct": false,
+      "startedAt": "2026-12-22T07:17:57.347Z",
+      "finishedAt": "2026-12-22T07:18:37.511Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "PASSED",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "gates": {
+    "try": 2,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G2",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G3",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G4",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G5",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not built yet"
+      },
+      {
+        "id": "G7",
+        "result": "PASSED",
+        "detail": ""
+      }
+    ]
+  },
+  "diff": "diff --git a/tests/begin-scope-retry.test.js b/tests/begin-scope-retry.test.js\nindex 75faaf1..040cb96 100644\n--- a/tests/begin-scope-retry.test.js\n+++ b/tests/begin-scope-retry.test.js\n@@ -14,7 +14,8 @@ import { saveAgentConnection } from \"../client/agent-connection.mjs\";\n import { openMcpTestClient } from \"../scripts/mcp-test-client.mjs\";\n import { setTier } from \"../server/autonomy-tiers.mjs\";\n \n-const expiresAt = \"2027-01-01T00:00:00.000Z\";\n+// Keep the claim a day ahead of whenever the suite runs.\n+const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();\n const scopeA = { repository: \"test/repo\", ref: \"main\", paths: [\"src/a.js\"], expiresAt };\n const scopeB = { repository: \"test/repo\", ref: \"main\", paths: [\"src/b.js\"], expiresAt };\n \n"
+}

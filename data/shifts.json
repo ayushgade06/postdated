@@ -1,0 +1,31 @@
+[
+  {
+    "id": "s-20261222-065212",
+    "status": "finished",
+    "startedAt": "2026-12-22T06:52:12.543Z",
+    "endedAt": "2026-12-22T16:52:14.164Z",
+    "plannedHours": 10,
+    "restarts": 1,
+    "window": {
+      "firstDay": "2026-12-22",
+      "lastDay": "2028-12-30",
+      "days": 740,
+      "targets": [
+        "gym-pass",
+        "harmonic-beacon",
+        "project-room"
+      ],
+      "workers": 2
+    },
+    "sweep": {
+      "planned": 2220,
+      "decided": 2220,
+      "void": 0,
+      "failing": 2179,
+      "kept": 63
+    },
+    "probes": 3284,
+    "repeated": 0,
+    "interrupted": 2
+  }
+]

@@ -1,0 +1,95 @@
+{
+  "id": "s-20261222-065212",
+  "status": "finished",
+  "startedAt": "2026-12-22T06:52:12.543Z",
+  "endedAt": "2026-12-22T16:52:14.164Z",
+  "plannedHours": 10,
+  "restarts": 1,
+  "window": {
+    "firstDay": "2026-12-22",
+    "lastDay": "2028-12-30",
+    "days": 740,
+    "targets": [
+      "gym-pass",
+      "harmonic-beacon",
+      "project-room"
+    ],
+    "workers": 2
+  },
+  "sweep": {
+    "planned": 2220,
+    "decided": 2220,
+    "void": 0,
+    "failing": 2179,
+    "kept": 63
+  },
+  "probes": 3284,
+  "repeated": 0,
+  "interrupted": 2,
+  "targets": [
+    {
+      "id": "gym-pass",
+      "commit": "0991b116c98fb2755878306e60001b82c911a3633bc58ed7fdf36215e4ea402a",
+      "runner": "docker",
+      "timeZone": "UTC",
+      "suiteMs": 1301,
+      "mirrorRepo": "ayushgade06/pd-gym-pass-2"
+    },
+    {
+      "id": "harmonic-beacon",
+      "commit": "505788531203",
+      "runner": "docker",
+      "timeZone": "UTC",
+      "suiteMs": 34384,
+      "mirrorRepo": "ayushgade06/pd-harmonic-beacon-webapp"
+    },
+    {
+      "id": "project-room",
+      "commit": "1b0fd5551a00",
+      "runner": "docker",
+      "timeZone": "UTC",
+      "suiteMs": 4217,
+      "mirrorRepo": "ayushgade06/pd-project-room-2"
+    }
+  ],
+  "limits": {
+    "hours": {
+      "limit": 10,
+      "planned": 10,
+      "used": 10
+    },
+    "workers": {
+      "limit": 2,
+      "used": 2
+    },
+    "modelBudgetUsd": {
+      "limit": 1.5,
+      "used": 0.1363
+    },
+    "rebisectMinutes": 10
+  },
+  "restartTimes": [
+    "2026-12-22T13:14:36.479Z"
+  ],
+  "bombs": {
+    "dismissed": 4,
+    "merged": 6,
+    "needs_human": 3,
+    "parked": 1
+  },
+  "bombsConfirmed": 10,
+  "needsYou": 4,
+  "plug": {
+    "restarts": 1,
+    "afterStop": 0,
+    "interrupted": 2,
+    "repeated": 0,
+    "kept": 1433,
+    "quiet": {
+      "hours": 6.28,
+      "startAt": "2026-12-22T06:52:12.596Z",
+      "endAt": "2026-12-22T13:08:57.174Z"
+    },
+    "heartbeatGaps": 0
+  }
+}

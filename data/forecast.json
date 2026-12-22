@@ -1,0 +1,66 @@
+{
+  "status": "ready",
+  "items": [
+    {
+      "bomb": "bc6f389",
+      "target": "harmonic-beacon",
+      "commit": "505788531203",
+      "breakUtc": "2027-01-01T00:00:00Z",
+      "failingTests": 16,
+      "command": "git checkout 505788531203 && npx vitest run 'src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts' 'src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts'"
+    },
+    {
+      "bomb": "bf1d0cd",
+      "target": "project-room",
+      "commit": "1b0fd5551a00",
+      "breakUtc": "2027-01-01T00:00:00Z",
+      "failingTests": 4,
+      "command": "git checkout 1b0fd5551a00 && npx vitest run tests/begin-scope-retry.test.js"
+    },
+    {
+      "bomb": "bbfdc2d",
+      "target": "harmonic-beacon",
+      "commit": "505788531203",
+      "breakUtc": "2027-08-05T00:00:00Z",
+      "failingTests": 13,
+      "command": "git checkout 505788531203 && npx vitest run src/app/api/auth/ticket/__tests__/route.test.ts src/lib/__tests__/auth.test.ts"
+    }
+  ],
+  "planted": [
+    {
+      "bomb": "bdfb953",
+      "target": "gym-pass",
+      "breakUtc": "2027-01-01T00:00:00Z"
+    },
+    {
+      "bomb": "bc67cf6",
+      "target": "gym-pass",
+      "breakUtc": "2027-03-01T00:00:00Z"
+    },
+    {
+      "bomb": "b9a91d1",
+      "target": "gym-pass",
+      "breakUtc": "2027-03-01T18:00:00Z"
+    },
+    {
+      "bomb": "bdeb118",
+      "target": "gym-pass",
+      "breakUtc": "2027-03-14T09:30:00Z"
+    },
+    {
+      "bomb": "b4e873c",
+      "target": "gym-pass",
+      "breakUtc": "2027-03-27T01:00:00Z"
+    },
+    {
+      "bomb": "b0fbb21",
+      "target": "gym-pass",
+      "breakUtc": "2027-10-30T01:00:00Z"
+    },
+    {
+      "bomb": "bf080ac",
+      "target": "gym-pass",
+      "breakUtc": "2028-01-01T00:00:00Z"
+    }
+  ]
+}

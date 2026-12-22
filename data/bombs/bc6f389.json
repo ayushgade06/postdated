@@ -1,0 +1,195 @@
+{
+  "id": "bc6f389",
+  "target": "harmonic-beacon",
+  "breakUtc": "2027-01-01T00:00:00Z",
+  "endUtc": null,
+  "status": "merged",
+  "tests": 16,
+  "cause": "The test fixtures use a hard-coded FUTURE = new Date('2027-01-01T00:00:00Z') as the expiresAt of the web session and ticket entitlement. Once the clock reaches that instant, resolveRoomViewer treats them as expired and returns 401 for every request. The same hard-coded constant is in the hands readonly test.",
+  "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/1",
+  "mergedAt": "2026-12-22T08:03:32Z",
+  "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-harmonic-beacon-webapp&open=AaKYHQ8O5ts82FDY2zI2",
+  "shift": "s-20261222-065212",
+  "class": "fixed_date",
+  "file": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts",
+  "line": 38,
+  "inTest": true,
+  "strategy": "derive_from_clock",
+  "confidence": 0.93,
+  "dismissReason": null,
+  "bisects": [
+    {
+      "number": 1,
+      "breakUtc": "2027-01-01T00:00:00Z"
+    },
+    {
+      "number": 2,
+      "breakUtc": "2027-01-01T00:00:00Z"
+    }
+  ],
+  "before": {
+    "atUtc": "2026-12-31T23:59:59Z",
+    "state": "passed"
+  },
+  "after": {
+    "atUtc": "2027-01-01T00:00:00Z",
+    "state": "failed",
+    "failedTests": 16
+  },
+  "failingTests": [
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > rejects a ticket bound to another session",
+      "message": "expected 401 to be 403 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > rejects malformed cursor and limit with a 400",
+      "message": "expected 401 to be 400 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > returns 404 for a nonexistent session without leaking anything",
+      "message": "expected 401 to be 404 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > returns only public DTO fields, no-store, bounded at limit + 1",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > GET public feed — authorization and bounded reads > serves authorized staff the same public reading",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > answers 429 with Retry-After once the participant budget is spent",
+      "message": "expected 401 to be 201 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > creates an ANONYMOUS contribution whose public DTO carries no name",
+      "message": "expected 401 to be 201 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > creates with server-resolved identity and ignores any spoofed fields",
+      "message": "expected 401 to be 201 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects a reused key with a different payload as 409",
+      "message": "expected 401 to be 409 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects invalid body, visibility and idempotency key with 400s",
+      "message": "expected 401 to be 400 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects malformed JSON and non-object payloads",
+      "message": "expected 401 to be 400 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects staff — the audience feed is attendee-only",
+      "message": "expected 401 to be 403 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > rejects unauthenticated, cross-session and non-LIVE ticket sessions",
+      "message": "expected 401 to be 403 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts > POST create — authorization > replays an identical retry with 200 and the canonical row",
+      "message": "expected 401 to be 200 // Object.is equality"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts > GET /api/scheduled-sessions/[id]/tapestry/hands — read-only polling > bounds the historical hand query",
+      "message": "expected \"vi.fn()\" to be called with arguments: [ ObjectContaining {\"take\": 150} ][90m\n\nNumber of calls: [1m0[22m\n[39m"
+    },
+    {
+      "id": "src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts > GET /api/scheduled-sessions/[id]/tapestry/hands — read-only polling > performs zero writes across repeated polls",
+      "message": "expected 401 to be 200 // Object.is equality"
+    }
+  ],
+  "tries": [
+    {
+      "number": 1,
+      "outcome": "diff",
+      "reason": null,
+      "filesChanged": 2,
+      "linesChanged": 4,
+      "touchesProduct": false,
+      "startedAt": "2026-12-22T07:09:09.429Z",
+      "finishedAt": "2026-12-22T07:09:50.456Z",
+      "gates": [
+        {
+          "id": "G1",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G2",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G3",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G4",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G5",
+          "result": "PASSED",
+          "detail": ""
+        },
+        {
+          "id": "G6",
+          "result": "NOT RUN",
+          "detail": "not built yet"
+        },
+        {
+          "id": "G7",
+          "result": "PASSED",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "gates": {
+    "try": 1,
+    "stamps": [
+      {
+        "id": "G1",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G2",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G3",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G4",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G5",
+        "result": "PASSED",
+        "detail": ""
+      },
+      {
+        "id": "G6",
+        "result": "NOT RUN",
+        "detail": "not built yet"
+      },
+      {
+        "id": "G7",
+        "result": "PASSED",
+        "detail": ""
+      }
+    ]
+  },
+  "diff": "diff --git a/src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts b/src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts\nindex 1331b5b..a6fe6d6 100644\n--- a/src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts\n+++ b/src/app/api/scheduled-sessions/[id]/contributions/__tests__/route.test.ts\n@@ -40,7 +40,7 @@ import { GET, POST } from '../route';\n \n const SESSION_ID = '11111111-1111-4111-8111-111111111111';\n const OTHER_SESSION_ID = '22222222-2222-4222-8222-222222222222';\n-const FUTURE = new Date('2027-01-01T00:00:00Z');\n+const FUTURE = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);\n \n function request(method: string, body?: unknown, searchParams?: Record<string, string>) {\n     return createRequest(`/api/scheduled-sessions/${SESSION_ID}/contributions`, {\ndiff --git a/src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts b/src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts\nindex e31f4d3..9ea3153 100644\n--- a/src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts\n+++ b/src/app/api/scheduled-sessions/[id]/tapestry/hands/__tests__/route.readonly.test.ts\n@@ -51,7 +51,7 @@ vi.mock('@/lib/tapestry', () => ({\n import { GET } from '../route';\n \n const SESSION_ID = 'event-1';\n-const FUTURE = new Date('2027-01-01T00:00:00Z');\n+const FUTURE = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);\n \n function attendeeRequest() {\n     return createRequest('http://x', {\n"
+}
