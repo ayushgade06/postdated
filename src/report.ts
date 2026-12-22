@@ -19,7 +19,7 @@ import {
   type Tokens,
   tokensOf,
 } from "./agents.js";
-import { needsReader, probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
+import { gateProbeCount, needsReader, probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
 import type { Config } from "./config.js";
 import { type AttemptRow, confirmedAndDismissed, FLAKY_REASON, type Ledger } from "./ledger.js";
 import { count, plural } from "./nightlog.js";
@@ -96,7 +96,9 @@ export interface ReportFacts {
     kept: number;
     runTonight: number;
   };
+  /** Finished probes: sweep and pinning (the crew's log counts these), and the time gate's. */
   probes: number;
+  probeSplit: { sweepAndPinning: number; timeGate: number; interrupted: number };
   restarts: number;
   restartTimes: string[];
   repeated: number;
@@ -409,6 +411,8 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     0,
   );
 
+  const probes = probeCount(ledger, shiftId);
+  const timeGate = gateProbeCount(ledger, shiftId);
   const byStatus: Record<string, number> = {};
   for (const b of bombs) byStatus[b.status] = (byStatus[b.status] ?? 0) + 1;
   return {
@@ -428,7 +432,8 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       kept: Math.min(stats.kept, stats.decided),
       runTonight: Math.max(0, stats.decided - stats.kept),
     },
-    probes: probeCount(ledger, shiftId),
+    probes,
+    probeSplit: { sweepAndPinning: probes - timeGate, timeGate, interrupted: stats.interrupted },
     restarts: shift.restarts,
     restartTimes: restarts,
     repeated: stats.repeated,
@@ -847,8 +852,19 @@ export function reportMarkdown(r: Report): string {
   return lines.join("\n");
 }
 
+/** `40 probes finished (30 sweep and pinning, 10 time gate), 2 interrupted`. */
+function probesText(f: ReportFacts): string {
+  const s = f.probeSplit;
+  // A report saved before the split existed.
+  if (!s) return `${plural(f.probes, "probe")} finished`;
+  return (
+    `${plural(f.probes, "probe")} finished (${count(s.sweepAndPinning)} sweep and pinning, ${count(s.timeGate)} time gate), ` +
+    `${count(s.interrupted)} interrupted`
+  );
+}
+
 /**
- * `375 of 375 days decided (32 run tonight, 343 kept from earlier) · 40 probes run this shift · …`: a shift
+ * `375 of 375 days decided (32 run tonight, 343 kept from earlier) · 40 probes finished (…) · …`: a shift
  * that resumed over kept days does not read as if nothing ran.
  */
 export function numbersLine(f: ReportFacts): string {
@@ -858,7 +874,7 @@ export function numbersLine(f: ReportFacts): string {
   const alarms = f.days.falseAlarm ? ` · ${plural(f.days.falseAlarm, "false-alarm day")}` : "";
   return (
     `${count(f.days.decided)} of ${plural(f.days.total, "day")} decided${split} · ` +
-    `${plural(f.probes, "probe")} run this shift${alarms} · ` +
+    `${probesText(f)}${alarms} · ` +
     `${plural(bombs, "bomb")} · ${plural(f.tries, "try", "tries")} · ${plural(f.restarts, "restart")} · ` +
     `${count(f.repeated)} repeated probes`
   );

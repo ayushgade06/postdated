@@ -135,6 +135,7 @@ describe("reportFacts", () => {
     expect(facts.days.decided).toBe(9);
     expect(facts.days.void).toBe(1);
     expect(facts.probes).toBe(11);
+    expect(facts.probeSplit).toEqual({ sweepAndPinning: 11, timeGate: 0, interrupted: 1 });
     expect(facts.restarts).toBe(1);
     expect(facts.restartTimes).toEqual(["2026-12-28T03:12:00.000Z"]);
     expect(facts.repeated).toBe(0);
@@ -318,6 +319,18 @@ describe("reportFacts", () => {
     expect(c.every((x) => /[^.]\.$/.test(x))).toBe(true);
   });
 
+  it("counts the time gate's probes apart, and the page writes the same numbers line", async () => {
+    const f = fixture();
+    f.ledger.db.exec("UPDATE probes SET purpose = 'gate' WHERE purpose = 'bisect'");
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    expect(facts.probeSplit).toEqual({ sweepAndPinning: 9, timeGate: 2, interrupted: 1 });
+    const web = await import(new URL("../web/app.js", import.meta.url).href);
+    expect(web.numbersText(facts)).toBe(numbersLine(facts));
+    const { probeSplit: _, ...old } = facts;
+    expect(numbersLine(old as ReportFacts)).toContain(" · 11 probes finished · ");
+    expect(web.numbersText(old)).toBe(numbersLine(old as ReportFacts));
+  });
+
   it("refuses an unknown shift", () => {
     const f = fixture();
     expect(() => reportFacts(f.ledger, "nope", MODEL)).toThrow("No shift nope");
@@ -483,7 +496,7 @@ describe("the report files", () => {
     expect(md).toContain("| ☀ | ☀ | ☂ 1 | ☀ |");
     expect(md).toContain("☂ storm (first failing day)");
     expect(md).toContain(
-      "9 of 750 days decided · 11 probes run this shift · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
+      "9 of 750 days decided · 11 probes finished (11 sweep and pinning, 0 time gate), 1 interrupted · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
     );
     expect(md).toContain(`[pull request #1](${PR_URL})`);
     expect(md).not.toMatch(/\| https:/);
@@ -693,10 +706,11 @@ describe("small helpers", () => {
     const resumed = {
       ...facts,
       probes: 32,
+      probeSplit: { sweepAndPinning: 20, timeGate: 12, interrupted: 2 },
       days: { ...facts.days, decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 2 },
     };
     expect(numbersLine(resumed)).toBe(
-      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes run this shift · 2 false-alarm days · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
+      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes finished (20 sweep and pinning, 12 time gate), 2 interrupted · 2 false-alarm days · 3 bombs · 3 tries · 1 restart · 0 repeated probes",
     );
   });
 

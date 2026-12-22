@@ -217,6 +217,15 @@ function plural(n, one, many = `${one}s`) {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
 
+function probesText(facts) {
+  const s = facts.probeSplit;
+  if (!s) return `${plural(facts.probes, "probe")} finished`;
+  return (
+    `${plural(facts.probes, "probe")} finished (${count(s.sweepAndPinning)} sweep and pinning, ${count(s.timeGate)} time gate), ` +
+    `${count(s.interrupted)} interrupted`
+  );
+}
+
 /** The numbers line of the paper, the same words as the Markdown report. */
 export function numbersText(facts) {
   const bombs = Object.entries(facts.bombs ?? {})
@@ -227,7 +236,7 @@ export function numbersText(facts) {
   const alarms = facts.days.falseAlarm ? ` · ${plural(facts.days.falseAlarm, "false-alarm day")}` : "";
   return (
     `${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided${split} · ` +
-    `${plural(facts.probes, "probe")} run this shift${alarms} · ` +
+    `${probesText(facts)}${alarms} · ` +
     `${plural(bombs, "bomb")} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
     `${count(facts.repeated)} repeated probes`
   );

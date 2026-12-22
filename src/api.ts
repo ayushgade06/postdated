@@ -117,6 +117,14 @@ export function probeCount(ledger: Ledger, shiftId: string): number {
   return (ledger.db.prepare("SELECT COUNT(*) AS n FROM probes WHERE shift_id = ?").get(shiftId) as { n: number }).n;
 }
 
+/** The finished probes of a shift that the time gate ran; the rest of `probeCount` are sweep and pinning. */
+export function gateProbeCount(ledger: Ledger, shiftId: string): number {
+  const row = ledger.db
+    .prepare("SELECT COUNT(*) AS n FROM probes WHERE shift_id = ? AND purpose = 'gate'")
+    .get(shiftId) as { n: number };
+  return row.n;
+}
+
 export interface ShiftSummary {
   id: string;
   status: string;
