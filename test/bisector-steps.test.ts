@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { toSeconds } from "../src/bisect.js";
-import { type CrewContext, type Prepared, type ProbeAsk, runStep, type Seen } from "../src/bisector.js";
-import { FLAKY_REASON, type ProbeRow } from "../src/ledger.js";
+import { type CrewContext, deadJobCheck, type Prepared, type ProbeAsk, runStep, type Seen } from "../src/bisector.js";
+import { type BombStatus, FLAKY_REASON, type ProbeRow } from "../src/ledger.js";
 import { CREW, type CrewPayload } from "../src/queue.js";
-import { closeWorlds, START, world } from "./crew-harness.js";
+import { closeWorlds, logLines, START, type World, world } from "./crew-harness.js";
 
 afterEach(closeWorlds);
 
@@ -103,6 +103,89 @@ describe("runStep refuses jobs it cannot run", () => {
     mode = "boom";
     await expect(step(job, "c")).rejects.toThrow("docker went away");
     expect(w.crewQueue.raw.list({ state: "queued" }).length).toBe(3);
+  });
+});
+
+/** Queues a crew job and fails it until it is out of attempts. */
+function killJob(w: World, payload: CrewPayload, reason: string): void {
+  w.crewQueue.enqueueCrew(`dead-${payload.step}`, payload, "high");
+  for (;;) {
+    const leased = w.crewQueue.lease("w1", CREW);
+    if (!leased) throw new Error("nothing to lease");
+    if (w.crewQueue.fail(leased.leaseId, reason).state === "dead") return;
+  }
+}
+
+describe("jobs out of attempts", () => {
+  const base = { shiftId: SHIFT, targetId: "gym" };
+  function bombIn(w: World, status: BombStatus): string {
+    return w.ledger.saveBomb({ ...base, breakUtc: "2027-01-01T00:00:00Z", status, tests: ["t"], at: "x" }).bomb.id;
+  }
+
+  it.each([
+    ["rebisect", "suspected", { lo: PLACEBO, hi: HI }],
+    ["end", "confirmed", {}],
+    ["diagnose", "confirmed", {}],
+    ["fix", "diagnosed", { try: 1 }],
+    ["gate", "fixing", { try: 2 }],
+    ["publish", "gated", { try: 2 }],
+    ["sonar", "gated", { try: 2, since: 0 }],
+    ["merge", "gated", { try: 2 }],
+  ] as const)("leaves the bomb of a dead %s job to a person, and says so once", (step, status, more) => {
+    const { w, ctx, said } = setup(() => fails());
+    const bombId = bombIn(w, status);
+    killJob(w, { step, ...base, bombId, ...more } as CrewPayload, "it broke\nstack");
+    const check = deadJobCheck(ctx);
+    check();
+    check();
+    const what = `gave up on the ${step} of ${bombId} after 6 tries: it broke`;
+    expect(w.ledger.getBomb(bombId)).toMatchObject({ status: "needs_human", dismiss_reason: what });
+    expect(said).toEqual([`${what}; left for a person`]);
+  });
+
+  it.each([
+    ["recheck", {}],
+    ["bisect", { hi: HI }],
+  ] as const)("says a dead %s job by its day: it has no bomb yet", (step, more) => {
+    const { w, ctx, said } = setup(() => fails());
+    killJob(w, { step, ...base, day: DAY, tests: ["t"], ...more } as CrewPayload, "it was void");
+    deadJobCheck(ctx)();
+    expect(said).toEqual([`gave up on the ${step} of gym ${DAY} after 6 tries: it was void; left for a person`]);
+    expect(w.ledger.bombsOfShift(SHIFT)).toEqual([]);
+  });
+
+  it("leaves a bomb whose story is over, another shift's job and a broken payload alone", () => {
+    const { w, ctx, said } = setup(() => fails());
+    const bombId = bombIn(w, "merged");
+    killJob(w, { step: "end", ...base, bombId }, "void");
+    killJob(w, { step: "diagnose", ...base, shiftId: "old", bombId }, "void");
+    killJob(w, { step: "nope", ...base } as unknown as CrewPayload, "void");
+    deadJobCheck(ctx)();
+    expect(w.ledger.getBomb(bombId)?.status).toBe("merged");
+    expect(said).toHaveLength(1);
+  });
+
+  it("gives up a job that died before the crew was started again, once over two restarts", async () => {
+    const w = world();
+    const config = { firstDay: "2026-12-20", days: 1, targets: ["gym"], workers: 1 };
+    w.ledger.insertShift({
+      id: SHIFT,
+      started_at: new Date(START).toISOString(),
+      ended_at: null,
+      planned_hours: 8,
+      status: "stopped",
+      restarts: 0,
+      config_json: JSON.stringify(config),
+    });
+    const bombId = bombIn(w, "fixing");
+    killJob(w, { step: "gate", ...base, bombId, try: 2 }, "git reset failed");
+    expect((await w.shift({ hours: 8 })).shiftId).toBe(SHIFT);
+    expect(w.ledger.getBomb(bombId)?.status).toBe("needs_human");
+    w.ledger.updateShift(SHIFT, { status: "stopped" });
+    expect((await w.shift({ hours: 8 })).shiftId).toBe(SHIFT);
+    expect(logLines(w.nightLog(SHIFT)).filter((l) => l.includes("gave up"))).toEqual([
+      `gatekeeper   gave up on the gate of ${bombId} after 6 tries: git reset failed; left for a person`,
+    ]);
   });
 });
 

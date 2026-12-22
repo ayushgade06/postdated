@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { Finding } from "./agents.js";
 import { dataBlock, secondBefore } from "./agents.js";
 import type { Config, Target } from "./config.js";
+import { clearStaleLocks, git, type OnLockRemoved } from "./gitlock.js";
 import type { AttemptRow, BombRow, Ledger } from "./ledger.js";
 import { SONAR_TOKEN_VAR, sonarMcpConfig, sonarOrgOf } from "./sonar.js";
 import type { RunFn } from "./targets.js";
@@ -380,14 +381,6 @@ export function findOnPath(
 
 // ---------------------------------------------------------------- worktrees
 
-async function git(run: RunFn, cwd: string, args: string[]): Promise<string> {
-  const r = await run("git", ["-C", cwd, ...args]);
-  if (r.code !== 0) {
-    throw new Error(`git ${args[0]} failed: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}`);
-  }
-  return r.stdout;
-}
-
 export function mirrorUrl(mirrorRepo: string): string {
   return `https://github.com/${mirrorRepo}.git`;
 }
@@ -396,34 +389,39 @@ export function mirrorUrl(mirrorRepo: string): string {
 export async function prepareWorktree(
   run: RunFn,
   o: { workDir: string; targetId: string; bombId: string; url: string },
+  onLock?: OnLockRemoved,
 ): Promise<string> {
   const home = join(o.workDir, o.targetId);
   const repo = join(home, "repo");
   const tree = join(home, o.bombId);
   mkdirSync(home, { recursive: true });
-  if (existsSync(join(repo, ".git"))) await git(run, repo, ["fetch", "--prune", "origin"]);
-  else await git(run, home, ["clone", "--quiet", o.url, repo]);
+  if (existsSync(join(repo, ".git"))) await git(run, repo, ["fetch", "--prune", "origin"], onLock);
+  else await git(run, home, ["clone", "--quiet", o.url, repo], onLock);
   if (!existsSync(join(tree, ".git"))) {
-    await git(run, repo, ["worktree", "prune"]);
-    await git(run, repo, ["worktree", "add", "--force", tree, "-B", `postdated/${o.bombId}`, "origin/main"]);
+    await git(run, repo, ["worktree", "prune"], onLock);
+    await git(run, repo, ["worktree", "add", "--force", tree, "-B", `postdated/${o.bombId}`, "origin/main"], onLock);
   }
   return tree;
 }
 
-export async function resetWorktree(run: RunFn, tree: string): Promise<void> {
-  await git(run, tree, ["reset", "--hard", "--quiet", "origin/main"]);
-  await git(run, tree, ["clean", "-fdxq"]);
+export async function resetWorktree(run: RunFn, tree: string, onLock?: OnLockRemoved): Promise<void> {
+  await git(run, tree, ["reset", "--hard", "--quiet", "origin/main"], onLock);
+  await git(run, tree, ["clean", "-fdxq"], onLock);
 }
 
 /** The change against origin/main, untracked files included. */
-export async function worktreeDiff(run: RunFn, tree: string): Promise<{ patch: string; stats: DiffStats }> {
-  const untracked = (await git(run, tree, ["ls-files", "--others", "--exclude-standard", "-z"]))
+export async function worktreeDiff(
+  run: RunFn,
+  tree: string,
+  onLock?: OnLockRemoved,
+): Promise<{ patch: string; stats: DiffStats }> {
+  const untracked = (await git(run, tree, ["ls-files", "--others", "--exclude-standard", "-z"], onLock))
     .split("\0")
     .filter(Boolean);
-  if (untracked.length > 0) await git(run, tree, ["add", "--intent-to-add", "--", ...untracked]);
+  if (untracked.length > 0) await git(run, tree, ["add", "--intent-to-add", "--", ...untracked], onLock);
   const base = ["-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "origin/main"];
-  const numstat = await git(run, tree, [...base, "--numstat"]);
-  const patch = await git(run, tree, base);
+  const numstat = await git(run, tree, [...base, "--numstat"], onLock);
+  const patch = await git(run, tree, base, onLock);
   return { patch, stats: parseNumstat(numstat) };
 }
 
@@ -450,6 +448,8 @@ export interface FixContext {
   randomId: () => string;
   /** The clone URL of a mirror; GitHub by default. */
   url?: (mirrorRepo: string) => string;
+  /** Told of each stale git lock that was removed. */
+  onLock?: OnLockRemoved;
   /** The supervisor's limit for one run (tests); a minute past Tirion's own by default. */
   timeoutMs?: number;
 }
@@ -501,7 +501,11 @@ export async function fixTry(
     return { kind: "stopped", reason: `limits.tirionRuns (${ctx.config.limits.tirionRuns}) used up in this shift` };
   }
   const url = (ctx.url ?? mirrorUrl)(target.mirrorRepo);
-  const tree = await prepareWorktree(ctx.run, { workDir: ctx.workDir, targetId: target.id, bombId: bomb.id, url });
+  const tree = await prepareWorktree(
+    ctx.run,
+    { workDir: ctx.workDir, targetId: target.id, bombId: bomb.id, url },
+    ctx.onLock,
+  );
   const dir = tirionDir(ctx.dataDir, ctx.shiftId);
   mkdirSync(dir, { recursive: true });
   const resultFile = resolve(dir, `${bomb.id}-${number}.json`);
@@ -525,7 +529,7 @@ export async function fixTry(
   const runTirion = async (mcp: boolean): Promise<SupervisedRun> => {
     let run: SupervisedRun | undefined;
     for (let connection = 0; connection < 2; connection++) {
-      await resetWorktree(ctx.run, tree);
+      await resetWorktree(ctx.run, tree, ctx.onLock);
       writeFileSync(resultFile, "");
       ctx.ledger.addEvent({
         shiftId: ctx.shiftId,
@@ -543,6 +547,8 @@ export async function fixTry(
         ...(ctx.timeoutMs ? { timeoutMs: ctx.timeoutMs } : {}),
         ...(mcp ? { secretEnv: [SONAR_TOKEN_VAR] } : {}),
       });
+      // Tirion or a child of it may leave the worktree's index locked behind it.
+      await clearStaleLocks(tree, ctx.onLock);
       if (run.exitCode !== EXIT_CONNECTION_LOST || run.status === "timed_out") break;
     }
     return run as SupervisedRun;
@@ -590,7 +596,7 @@ export async function fixTry(
 
   const limit = r.exitCode !== 0 && r.status !== "timed_out" ? planLimitOf(result, r.stderr) : undefined;
   if (limit) {
-    await resetWorktree(ctx.run, tree);
+    await resetWorktree(ctx.run, tree, ctx.onLock);
     const untilMs =
       limit.untilMs && limit.untilMs > ctx.now() ? limit.untilMs + 60_000 : ctx.now() + PLAN_LIMIT_RETRY_MS;
     return { kind: "defer", untilMs, reason: "Tirion plan limit reached" };
@@ -598,7 +604,7 @@ export async function fixTry(
   // Fail closed: a run whose deny list did not hold is thrown away, whatever it did.
   const problem = result || r.exitCode === 0 ? restrictionProblem(result) : undefined;
   if (problem) {
-    await resetWorktree(ctx.run, tree);
+    await resetWorktree(ctx.run, tree, ctx.onLock);
     const reason = `${DENY_NOT_APPLIED} (${problem})`;
     return { kind: "error", reason, attempt: save({ outcome: "error", reason }) };
   }
@@ -612,7 +618,7 @@ export async function fixTry(
     const reason = `exit ${r.exitCode}`;
     return { kind: "failed", reason, attempt: save({ reason }) };
   }
-  const { patch, stats } = await worktreeDiff(ctx.run, tree);
+  const { patch, stats } = await worktreeDiff(ctx.run, tree, ctx.onLock);
   if (stats.files.length === 0) {
     return { kind: "failed", reason: "no change", attempt: save({ reason: "no change" }) };
   }

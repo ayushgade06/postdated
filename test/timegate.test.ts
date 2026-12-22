@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { type BombRow, openLedger } from "../src/ledger.js";
-import type { ProbeRequest } from "../src/probe.js";
+import { type BombRow, FLAKY_REASON, openLedger } from "../src/ledger.js";
+import type { ProbeRequest, ProbeResult } from "../src/probe.js";
 import type { RunFn } from "../src/targets.js";
 import {
   dateLiterals,
@@ -110,6 +110,8 @@ function gate(
     buildError?: string;
     tree?: string;
     ledger?: ReturnType<typeof openLedger>;
+    /** Answers a probe of the fixed tree instead of the planted rules. */
+    fixed?: (req: ProbeRequest) => ProbeResult | undefined;
   } = {},
 ) {
   const ledger = o.ledger ?? openLedger(":memory:");
@@ -142,6 +144,8 @@ function gate(
     maxChangedLines: 80,
     probe: async (req) => {
       probes.push(req);
+      const planted = req.treeSha === "base" ? undefined : o.fixed?.(req);
+      if (planted) return planted;
       const ids = req.treeSha === "base" ? gymPassFails(req.atUtc, NOW) : fixedFails(kind, req.atUtc);
       return ids.length > 0 ? failing(req, ids) : result(req);
     },
@@ -273,6 +277,88 @@ describe("the time gate", () => {
     const out = await gate("breaksOther").done;
     expect(out.checks.filter((c) => c.result === "fail").map((c) => c.id)).toEqual(["G1", "G3"]);
     expect(out.reasons[0]).toBe(`G1: fails today at 2026-12-21T10:00:00Z: ${VISITS}: boom`);
+  });
+
+  const NOON = "2027-02-28T12:00:00Z";
+  const TODAY = "2026-12-21T10:00:00Z";
+  const OTHER = "src/app/page.test.tsx > shows a heading";
+  /** `OTHER` fails at an instant in the first run of the fixed tree and in its first `held` re-runs. */
+  const flakyAt = (atUtc: string, held: number) => (req: ProbeRequest) =>
+    req.atUtc === atUtc && Math.floor(req.repetition / 100) <= held
+      ? result(req, {
+          status: "fail",
+          failed: 1,
+          failures: [{ testId: OTHER, file: "src/app/page.test.tsx", message: "Test timed out in 5000ms" }],
+        })
+      : undefined;
+  const reruns = (g: ReturnType<typeof gate>) =>
+    g.probes.filter((p) => p.repetition >= 100).map((p) => [p.atUtc, p.repetition, p.scope]);
+
+  it.each([
+    ["G1", TODAY],
+    ["G3", NOON],
+  ])("does not count a failure of the fixed run at %s that passes on a re-run", async (_id, at) => {
+    const g = gate("good", { fixed: flakyAt(at, 1) });
+    expect((await g.done).passed).toBe(true);
+    // Same instant, only the test's file; it passed the second re-run, so there is no third.
+    expect(reruns(g)).toEqual([
+      [at, 100, ["src/app/page.test.tsx"]],
+      [at, 200, ["src/app/page.test.tsx"]],
+    ]);
+    const again = gate("good", { ledger: g.ledger });
+    expect((await again.done).passed).toBe(true);
+    expect(again.probes).toEqual([]);
+  });
+
+  it.each([
+    ["G1", TODAY, `G1: fails today at ${TODAY}: ${OTHER}: Test timed out in 5000ms`],
+    ["G3", NOON, `G3: fails at ${NOON} (passed there before the fix): ${OTHER}: Test timed out in 5000ms`],
+  ])("rejects at %s a failure that holds after three re-runs", async (id, at, reason) => {
+    const g = gate("good", { fixed: flakyAt(at, 3) });
+    const out = await g.done;
+    expect(out.checks.filter((c) => c.result === "fail").map((c) => c.id)).toEqual([id]);
+    expect(out.reasons).toEqual([reason]);
+    expect(reruns(g)).toHaveLength(3);
+  });
+
+  it("never counts a test this shift dismissed as flaky, and does not re-run it; another shift's does count", async () => {
+    for (const [shiftId, passed] of [
+      ["s1", true],
+      ["s0", false],
+    ] as const) {
+      const ledger = openLedger(":memory:");
+      ledger.saveBomb({
+        shiftId,
+        targetId: "gym-pass",
+        breakUtc: "2027-09-26T12:00:00Z",
+        status: "dismissed",
+        tests: [OTHER],
+        dismissReason: FLAKY_REASON,
+        at: "x",
+      });
+      const g = gate("good", { ledger, fixed: (req) => flakyAt(TODAY, 3)(req) ?? flakyAt(NOON, 3)(req) });
+      expect((await g.done).passed, shiftId).toBe(passed);
+      expect(reruns(g)).toHaveLength(passed ? 0 : 6);
+    }
+  });
+
+  it("does not re-run G4: one failure 100 years ahead rejects", async () => {
+    const g = gate("pushedOut");
+    expect((await g.done).reasons[0]).toMatch(/^G4: /);
+    expect(reruns(g)).toEqual([]);
+  });
+
+  it("runs a void re-run once more, and is broken when that is void too", async () => {
+    const voids = (n: number) => (req: ProbeRequest) =>
+      req.repetition >= 100 && req.repetition < 100 + n
+        ? result(req, { status: "void", voidReason: "no report" })
+        : flakyAt(NOON, 0)(req);
+    const once = gate("good", { fixed: voids(1) });
+    expect((await once.done).passed).toBe(true);
+    expect(reruns(once).map((r) => r[1])).toEqual([100, 101]);
+    const twice = await gate("good", { fixed: voids(2) }).done.catch((e: unknown) => e);
+    expect(twice).toBeInstanceOf(GateBroken);
+    expect((twice as GateBroken).message).toBe(`re-run 1 at ${NOON} was void twice (fixed tree)`);
   });
 
   it("runs the process runner on the worktree, without an image", async () => {

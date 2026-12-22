@@ -173,6 +173,27 @@ describe("the SonarQube pull-request gate (G7)", () => {
     expect(pauses).toEqual([15_000, 15_000]);
   });
 
+  it("never counts a green gate of another commit, or of an analysis that names no commit", async () => {
+    const ok = () => ({ body: { projectStatus: { status: "OK", conditions: [] } } });
+    const old = await stand({
+      "/api/project_pull_requests/list": pulls("old0000"),
+      "/api/qualitygates/project_status": ok,
+    });
+    expect(await pullRequestGate(old.client, KEY, 7, "abc1234")).toEqual({
+      kind: "pending",
+      reason: "SonarQube analysed old0000, not abc1234",
+    });
+    const bare = await stand({
+      "/api/project_pull_requests/list": () => ({ body: { pullRequests: [{ key: "7" }] } }),
+      "/api/qualitygates/project_status": ok,
+    });
+    expect(await pullRequestGate(bare.client, KEY, 7, "abc1234")).toEqual({
+      kind: "pending",
+      reason: "SonarQube names no commit for its analysis",
+    });
+    expect([...old.seen, ...bare.seen].some((r) => r.path === "/api/qualitygates/project_status")).toBe(false);
+  });
+
   it("gives up after 30 minutes with growing pauses: gate not reached", async () => {
     const s = await stand({ "/api/project_pull_requests/list": pulls(undefined) });
     const clock = { t: 0 };
