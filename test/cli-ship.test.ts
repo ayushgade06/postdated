@@ -88,7 +88,18 @@ function setup(o: { gates?: string[]; status?: string; gating?: boolean } = {}) 
     at: "2026-12-21T00:00:00.000Z",
   });
   ledger.close();
-  const gh = fakeGh(REPO);
+  const inMirror = (...args: string[]) =>
+    execFileSync("git", ["-C", mirror, "-c", "user.name=pd", "-c", "user.email=pd@example.com", ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  const gh = fakeGh(REPO, {
+    headSha: (head) => inMirror("rev-parse", "--verify", `refs/heads/${head}`),
+    onMerge: (p) => {
+      inMirror("merge", "--no-ff", "--quiet", "-m", `Merge pull request #${p.number}`, p.head);
+      return inMirror("rev-parse", "HEAD");
+    },
+  });
   const run: RunFn = async (command, args, options) => {
     if (command === "git") return realSpawn(command, args, options).done;
     if (command === "gh") return gh.run(args, options?.input);
@@ -98,7 +109,7 @@ function setup(o: { gates?: string[]; status?: string; gating?: boolean } = {}) 
   const sonar: SonarClient = {
     get: async (path) => {
       if (path === "/api/project_pull_requests/list")
-        return { pullRequests: [{ key: "1", commit: { sha: "abc123" } }] };
+        return { pullRequests: gh.pulls.map((p) => ({ key: String(p.number), commit: { sha: gh.headOf(p) } })) };
       if (path === "/api/qualitygates/project_status") {
         const status = gates.length > 1 ? gates.shift() : gates[0];
         return {

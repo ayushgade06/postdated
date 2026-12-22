@@ -8,10 +8,22 @@ export interface FakePull {
   body: string;
   mergedAt: string | null;
   comments: string[];
+  /** Set when merged: the head it merged and its merge commit; an open pull request follows its branch. */
+  headRefOid?: string;
+  mergeCommit?: string | null;
+}
+
+export interface FakeGhOptions {
+  /** The commit a branch holds now, as GitHub sees it. */
+  headSha?: (head: string) => string;
+  /** Merges on the mirror; returns the merge commit. */
+  onMerge?: (p: FakePull) => string;
 }
 
 /** A stand-in `gh` for one mirror: pull requests in memory, every call recorded, failures on demand. */
-export function fakeGh(repo: string, headSha: () => string = () => "abc123") {
+export function fakeGh(repo: string, o: FakeGhOptions = {}) {
+  const headSha = o.headSha ?? (() => "abc123");
+  const headOf = (p: FakePull) => p.headRefOid ?? headSha(p.head);
   const pulls: FakePull[] = [];
   const calls: string[][] = [];
   const failNext = new Set<string>();
@@ -28,7 +40,15 @@ export function fakeGh(repo: string, headSha: () => string = () => "abc123") {
         const head = args[args.indexOf("--head") + 1];
         return ok(
           JSON.stringify(
-            pulls.filter((p) => p.head === head).map((p) => ({ number: p.number, url: url(p.number), state: p.state })),
+            pulls
+              .filter((p) => p.head === head)
+              .map((p) => ({
+                number: p.number,
+                url: url(p.number),
+                state: p.state,
+                headRefOid: headOf(p),
+                mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null,
+              })),
           ),
         );
       }
@@ -59,14 +79,21 @@ export function fakeGh(repo: string, headSha: () => string = () => "abc123") {
             url: url(p.number),
             state: p.state,
             mergedAt: p.mergedAt,
-            headRefOid: headSha(),
+            headRefOid: headOf(p),
+            mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null,
             comments: p.comments.map((body) => ({ body })),
           }),
         );
       }
       case "pr merge": {
         const p = byNumber();
+        const match = args.indexOf("--match-head-commit");
+        if (p && match > 0 && args[match + 1] !== headOf(p)) {
+          return { code: 1, stdout: "", stderr: "Head branch was modified. Review and try the merge again." };
+        }
         if (p) {
+          p.headRefOid = headOf(p);
+          p.mergeCommit = o.onMerge ? o.onMerge(p) : `fe00${p.number}`;
           p.state = "MERGED";
           p.mergedAt = "2026-12-21T11:00:00Z";
         }
@@ -80,5 +107,5 @@ export function fakeGh(repo: string, headSha: () => string = () => "abc123") {
         return { code: 1, stdout: "", stderr: `unknown gh ${verb}` };
     }
   };
-  return { pulls, calls, failNext, run, url };
+  return { pulls, calls, failNext, run, url, headOf };
 }

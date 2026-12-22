@@ -15,7 +15,7 @@ import {
   shortReason,
 } from "../src/gatekeeper.js";
 import { indexLocks, STALE_LOCK_MS } from "../src/gitlock.js";
-import { type BombRow, openLedger } from "../src/ledger.js";
+import { type BombRow, bombId, openLedger } from "../src/ledger.js";
 import { realSpawn } from "../src/probe.js";
 import type { SonarClient } from "../src/sonar.js";
 import type { RunFn } from "../src/targets.js";
@@ -77,21 +77,51 @@ function tirion(mode: Mode, tasks: string[], after: (worktree: string) => void =
   };
 }
 
-const sonar: SonarClient = {
-  get: async (path) => {
-    if (path === "/api/project_pull_requests/list") return { pullRequests: [{ key: "1", commit: { sha: "abc123" } }] };
-    if (path === "/api/qualitygates/project_status") return { projectStatus: { status: "OK", conditions: [] } };
-    return { issues: [] };
-  },
-};
+/** A SonarQube that has analysed every pull request at the commit its branch holds now, all green. */
+function greenSonar(gh: ReturnType<typeof fakeGh>, gates: string[]): SonarClient {
+  return {
+    get: async (path, params) => {
+      if (path === "/api/project_pull_requests/list") {
+        return {
+          pullRequests: gh.pulls.map((p) => ({ key: String(p.number), commit: { sha: gh.headOf(p) } })),
+        };
+      }
+      if (path === "/api/qualitygates/project_status") {
+        gates.push(params.pullRequest as string);
+        return { projectStatus: { status: "OK", conditions: [] } };
+      }
+      return { issues: [] };
+    },
+  };
+}
 
 function gateWorld(
   mode: Mode,
   o: { tries?: number; dockerBuild?: number; dockerStderr?: string; afterTirion?: (worktree: string) => void } = {},
 ) {
   const tasks: string[] = [];
-  const gh = fakeGh(REPO);
   let mirror = "";
+  const inMirror = (...args: string[]) =>
+    execFileSync("git", ["-C", mirror, "-c", "user.name=pd", "-c", "user.email=pd@example.com", ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  // GitHub as the mirror says: a branch's head is its commit there, a merge is a merge commit on its `main`.
+  const gh = fakeGh(REPO, {
+    headSha: (head) => {
+      try {
+        return inMirror("rev-parse", "--verify", `refs/heads/${head}`);
+      } catch {
+        return "none";
+      }
+    },
+    onMerge: (p) => {
+      inMirror("merge", "--no-ff", "--quiet", "-m", `Merge pull request #${p.number}`, p.head);
+      return inMirror("rev-parse", "HEAD");
+    },
+  });
+  const gates: string[] = [];
+  const sonar = greenSonar(gh, gates);
   // Real git processes take real time, and more of it under load. The fake clock must not run on while one is
   // in flight: other workers' idle sleeps would carry the night past its hours before the merge.
   let busy = 0;
@@ -154,6 +184,7 @@ function gateWorld(
   return {
     w,
     gh,
+    gates,
     tasks,
     bombsOnMain,
     mirrorLog: () => execFileSync("git", ["-C", mirror, "log", "--format=%s", "main"], { encoding: "utf8" }),
@@ -203,6 +234,37 @@ describe("the gatekeeper in the crew chain", () => {
     ).toHaveLength(2);
     expect(g.bombsOnMain().issues).toEqual([]);
     expect(g.w.probes.some((p) => p.purpose === "gate")).toBe(true);
+  }, 120_000);
+
+  it("ignores a pull request merged before the mirror's main was reset: opens a new one and merges that", async () => {
+    const g = gateWorld("test");
+    const b = bombId("gym", "2027-01-01T00:00:00Z");
+    // An earlier dev check merged pull request 1 of the same branch; main was then reset to its snapshot.
+    g.gh.pulls.push({
+      number: 1,
+      head: `postdated/${b}`,
+      state: "MERGED",
+      title: "old",
+      body: "old",
+      mergedAt: "2026-12-21T04:55:18Z",
+      comments: [],
+      headRefOid: "723bd6e8723bd6e8723bd6e8723bd6e8723bd6e8",
+      mergeCommit: "c9419cbc9419cbc9419cbc9419cbc9419cbc9419",
+    });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    expect(g.w.ledger.bombsOfShift(id)[0]?.id).toBe(b);
+    expect(g.w.ledger.getBomb(b)?.status).toBe("merged");
+    expect(g.w.ledger.pullOfBomb(b)).toMatchObject({ number: 2, state: "MERGED" });
+    expect(g.gh.calls.filter((c) => c[1] === "merge").map((c) => c[4])).toEqual(["2"]);
+    // Only the new pull request's gate was read; the old one's green gate never counted.
+    expect(new Set(g.gates)).toEqual(new Set(["2"]));
+    expect(g.mirrorLog()).toContain("Merge pull request #2");
+    expect(logLines(g.w.nightLog(id))).toEqual(
+      expect.arrayContaining([
+        `gatekeeper   passed ${b}: time gate and SonarQube gate. Merged https://github.com/${REPO}/pull/2`,
+      ]),
+    );
   }, 120_000);
 
   it("leaves a product-code change open for a person: needs_human, a comment, no merge", async () => {

@@ -12,6 +12,7 @@ import {
   type Pull,
   pullBody,
   pullTitle,
+  pushedSha,
   pushTry,
   viewPull,
 } from "./forge.js";
@@ -323,7 +324,13 @@ export async function publishTry(
     onLock,
   });
   const body = bodyOf(s, bomb, attempt);
-  const pull = await openPull(s.run, { repo, bombId: bomb.id, title: pullTitle(bomb.id, bomb.break_utc), body });
+  const pull = await openPull(s.run, {
+    repo,
+    bombId: bomb.id,
+    title: pullTitle(bomb.id, bomb.break_utc),
+    body,
+    head: { run: s.run, sha, tree, onLock },
+  });
   let mergedAt: string | null = null;
   if (pull.state === "MERGED") mergedAt = (await viewPull(s.run, repo, pull.number)).mergedAt ?? null;
   s.ledger.savePull({
@@ -361,7 +368,26 @@ function recordG7(s: ChainServices, attempt: AttemptRow, result: GateCheck["resu
   s.ledger.recordGate({ attempt_id: attempt.id, check_id: "G7", result, detail: detail || null, finished_at: at(s) });
 }
 
-/** One look at G7. After `GATE_WAIT_MS` without an analysis the gate is not reached: the bomb goes back to `fixing`. */
+/** The try's worktree and its commit on the mirror's branch (undefined when the branch holds another). */
+async function tryHead(s: ChainServices, target: Target, bomb: BombRow, attempt: AttemptRow) {
+  const onLock = lockNote(s, "gatekeeper", { targetId: target.id, bombId: bomb.id });
+  const tree = await prepareWorktree(
+    s.run,
+    {
+      workDir: s.workDir,
+      targetId: target.id,
+      bombId: bomb.id,
+      url: (s.url ?? mirrorUrl)(target.mirrorRepo as string),
+    },
+    onLock,
+  );
+  const sha = await pushedSha(s.run, tree, bomb.id, attempt.number, onLock);
+  return { tree, onLock, sha };
+}
+
+/**
+ * One look at G7, for this try's pull request and this try's pushed commit only: an older pull request of the
+ * branch, or an analysis of another commit, never counts. After `GATE_WAIT_MS` without an analysis the gate is not reached: the bomb goes back to `fixing`. */
 export async function sonarTry(
   s: ChainServices,
   bomb: BombRow,
@@ -371,18 +397,24 @@ export async function sonarTry(
   const target = targetOf(s, bomb);
   const sonar = gating(s).sonar;
   const pull = s.ledger.pullOfBomb(bomb.id);
-  if (!pull || !target.mirrorRepo) return { kind: "none", reason: "no pull request" };
+  if (!pull || pull.attempt_id !== attempt.id || !target.mirrorRepo) {
+    return { kind: "none", reason: "no pull request of this try" };
+  }
   if (!sonar || !target.sonarKey) {
     const reason = !sonar ? "no SONAR_TOKEN" : `${target.id} has no sonarKey`;
     recordG7(s, attempt, "not_run", reason);
     return { kind: "none", reason };
   }
-  const view = await viewPull(s.run, target.mirrorRepo, pull.number);
+  const { sha } = await tryHead(s, target, bomb, attempt);
   let gate: Awaited<ReturnType<typeof pullRequestGate>>;
-  try {
-    gate = await pullRequestGate(sonar, target.sonarKey, pull.number, view.headRefOid ?? "");
-  } catch (error) {
-    gate = { kind: "pending", reason: (error as Error).message };
+  if (!sha) {
+    gate = { kind: "pending", reason: `the branch no longer holds try ${attempt.number}` };
+  } else {
+    try {
+      gate = await pullRequestGate(sonar, target.sonarKey, pull.number, sha);
+    } catch (error) {
+      gate = { kind: "pending", reason: (error as Error).message };
+    }
   }
   if (gate.kind === "pending") {
     if (s.now() - since < GATE_WAIT_MS) return gate;
@@ -434,7 +466,9 @@ export async function mergeTry(s: ChainServices, bomb: BombRow, attempt: Attempt
     return { kind: "needs_human", url: pull.url, reason };
   }
   if (mergingStopped(s)) return { kind: "stopped", url: pull.url };
-  const { mergedAt } = await mergePull(s.run, repo, pull.number);
+  const { tree, onLock, sha } = await tryHead(s, target, bomb, attempt);
+  if (!sha) throw new Error(`the branch of ${bomb.id} no longer holds try ${attempt.number}`);
+  const { mergedAt } = await mergePull(s.run, repo, pull.number, { run: s.run, sha, tree, onLock });
   s.ledger.savePull({ ...pull, attempt_id: attempt.id, state: "MERGED", merged_at: mergedAt });
   s.ledger.updateBomb(bomb.id, { status: "merged" }, at(s));
   await syncReport(s, target);

@@ -292,7 +292,9 @@ export async function pullRequestGate(
   );
   const pr = pulls.pullRequests.find((p) => p.key === String(pullRequest));
   if (!pr) return { kind: "pending", reason: "SonarQube has no analysis of the pull request yet" };
-  if (pr.commit?.sha && pr.commit.sha !== headSha) {
+  // Only an analysis of this very commit counts: a pull request's older green gate is not this try's.
+  if (!pr.commit?.sha) return { kind: "pending", reason: "SonarQube names no commit for its analysis" };
+  if (pr.commit.sha !== headSha) {
     return { kind: "pending", reason: `SonarQube analysed ${pr.commit.sha.slice(0, 7)}, not ${headSha.slice(0, 7)}` };
   }
   const status = parse(
