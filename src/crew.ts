@@ -4,7 +4,7 @@ import type { TraceSink } from "@future-agi/omega-core";
 import { z } from "zod";
 import type { DetectiveDeps } from "./agents.js";
 import { shiftBombNumbers } from "./api.js";
-import { AbortedStep, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
+import { AbortedStep, deadJobCheck, handOffDay, type Prepared, type ProbeAsk, runStep, type Seen } from "./bisector.js";
 import { DEFAULT_WINDOW_DAYS, riskyDays, sweepOrder, windowDays } from "./calendar.js";
 import { type ChainServices, runChainStep } from "./chain.js";
 import { type Config, ConfigError, type Target, workDirOf } from "./config.js";
@@ -685,6 +685,9 @@ export async function runShift(
       probe: crewProbe,
     } as import("./bisector.js").CrewContext;
 
+    const checkDead = deadJobCheck(stepCtx);
+    const giveUpDead = () => settle("giving up a job", checkDead);
+
     trace = (deps.traceSink ?? tracedFileSink)(join(dataDir, shiftId, "trace.json"));
     const futureAgi = deps.traceSink ? false : futureAgiOn();
     ledger.addEvent({
@@ -827,6 +830,7 @@ export async function runShift(
         } catch (error) {
           warn(`job ${leased.item.idempotencyKey} broke: ${(error as Error).message}`);
         } finally {
+          if (leased.item.kind === CREW) giveUpDead();
           busy--;
         }
       }
@@ -840,6 +844,8 @@ export async function runShift(
     let reported = deps.fileExists(reportFiles(dataDir, shiftId).json);
     const sink = trace;
     for (;;) {
+      // Also a job that died before a restart, or by an expired lease.
+      giveUpDead();
       if (reportDue !== undefined && !reported && deps.now() >= reportDue) {
         reported = true;
         reporting = writeReport({

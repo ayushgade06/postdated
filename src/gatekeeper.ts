@@ -501,6 +501,8 @@ async function gateStep(s: ChainServices, p: Step<"gate">, l: StepLease): Promis
       return "needs human";
     }
     const waitMs = gateRetryMs(s, bomb.id);
+    // The last attempt: no retry to announce, the crew gives the job up and says so.
+    if (l.crew.fail(l.leaseId, out.reason, waitMs).state === "dead") return "broken";
     const whose = out.blame === "bomb" ? `${cause}, ${own} of ${GATE_BROKEN_LIMIT}` : "outside the bomb";
     s.say(
       "gatekeeper",
@@ -508,7 +510,6 @@ async function gateStep(s: ChainServices, p: Step<"gate">, l: StepLease): Promis
       "gate.retry",
       { bombId: bomb.id, blame: out.blame },
     );
-    l.crew.fail(l.leaseId, out.reason, waitMs);
     return "broken";
   }
   if (out.kind === "rejected") {

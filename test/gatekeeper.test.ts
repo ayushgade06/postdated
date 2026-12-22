@@ -306,14 +306,18 @@ describe("the gatekeeper in the crew chain", () => {
     const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
     const id = outcome.shiftId as string;
     const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
-    expect(g.w.ledger.getBomb(b)?.status).toBe("fixing");
+    // The job's last attempt failed too: the bomb is left for a person, not stuck in `fixing`.
+    const bomb = g.w.ledger.getBomb(b);
+    expect(bomb?.status).toBe("needs_human");
+    const gaveUp = `gave up on the gate of ${b} after 6 tries: gate image build failed: ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock`;
+    expect(bomb?.dismiss_reason).toBe(gaveUp);
     const lines = logLines(g.w.nightLog(id));
+    expect(lines.filter((l) => l.includes("gave up"))).toEqual([`gatekeeper   ${gaveUp}; left for a person`]);
     expect(lines.some((l) => l.includes("STOP"))).toBe(false);
     const waits = lines
       .filter((l) => l.startsWith(`gatekeeper   ${b} try 1: the gate could not run (outside the bomb`))
       .map((l) => /tried again in (\d+) minutes$/.exec(l)?.[1]);
-    expect(waits.slice(0, 3)).toEqual(["2", "5", "10"]);
-    expect(new Set(waits.slice(2))).toEqual(new Set(["10"]));
+    expect(waits).toEqual(["2", "5", "10", "10", "10"]);
   }, 120_000);
 
   it("stops the night only when gates of two different bombs in a row could not run for a reason outside them", () => {

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { type BisectOutcome, bisect, bisectEnd, type Verdict } from "./bisect.js";
 import type { Target } from "./config.js";
-import { FLAKY_REASON, type Ledger, type ProbePurpose } from "./ledger.js";
+import { type BombStatus, FLAKY_REASON, type Ledger, type ProbePurpose } from "./ledger.js";
 import { count, plural, type Who } from "./nightlog.js";
 import { instantFromDay } from "./probe.js";
-import { type CrewPayload, crewPayloadSchema, type LeasedWork, type Queue } from "./queue.js";
+import { CREW, type CrewPayload, crewPayloadSchema, type LeasedWork, type Queue } from "./queue.js";
 
 /** Re-runs of a failing day before its tests count as steady. */
 export const RECHECK_RUNS = 3;
@@ -520,6 +520,66 @@ export async function runStep(ctx: CrewContext, { item, leaseId }: LeasedWork): 
     if (!(error instanceof VoidStep)) throw error;
     return "void";
   }
+}
+
+// ---------------------------------------------------------------- jobs out of attempts
+
+const VOICE: Record<CrewPayload["step"], Who> = {
+  recheck: "traveller",
+  bisect: "traveller",
+  rebisect: "traveller",
+  end: "traveller",
+  diagnose: "detective",
+  fix: "fixer",
+  gate: "gatekeeper",
+  publish: "gatekeeper",
+  sonar: "gatekeeper",
+  merge: "gatekeeper",
+};
+
+/** A bomb in one of these still waits for the crew; in any other its story is already over. */
+const OPEN: ReadonlySet<BombStatus> = new Set(["suspected", "confirmed", "diagnosed", "fixing", "gated"]);
+
+const GAVE_UP = "job.gave_up";
+
+/**
+ * Returns a check to call again and again: each crew job of the shift that ran out of attempts (in its step, by
+ * an expired lease, or before a restart) is given up once, with one log line, and its bomb is left to a person.
+ * A recheck or bisect has no bomb yet: there the line is all.
+ */
+export function deadJobCheck(ctx: Pick<CrewContext, "shiftId" | "ledger" | "crew" | "now" | "say">): () => void {
+  const told = new Set(
+    (
+      ctx.ledger.db
+        .prepare("SELECT json_extract(data_json, '$.job') AS job FROM events WHERE shift_id = ? AND kind = ?")
+        .all(ctx.shiftId, GAVE_UP) as { job: string }[]
+    ).map((r) => r.job),
+  );
+  return () => {
+    for (const item of ctx.crew.raw.list({ state: "dead", kind: CREW })) {
+      if (told.has(item.id)) continue;
+      const parsed = crewPayloadSchema.safeParse(item.payload);
+      if (parsed.success && parsed.data.shiftId === ctx.shiftId) {
+        const p = parsed.data;
+        const reason = (item.lastError ?? "unknown reason").trim().split("\n")[0] as string;
+        const bombId = "bombId" in p ? p.bombId : undefined;
+        const what = `gave up on the ${p.step} of ${"bombId" in p ? p.bombId : `${p.targetId} ${p.day}`} after ${plural(item.attempts, "try", "tries")}: ${reason}`;
+        const bomb = bombId ? ctx.ledger.getBomb(bombId) : undefined;
+        if (bomb && OPEN.has(bomb.status)) {
+          const change = { status: "needs_human", dismiss_reason: what.slice(0, 1_000) } as const;
+          ctx.ledger.updateBomb(bomb.id, change, iso(ctx.now()));
+        }
+        ctx.say(VOICE[p.step], `${what}; left for a person`, GAVE_UP, {
+          job: item.id,
+          step: p.step,
+          targetId: p.targetId,
+          ...(bombId ? { bombId } : {}),
+          reason,
+        });
+      }
+      told.add(item.id);
+    }
+  };
 }
 
 export { count };
