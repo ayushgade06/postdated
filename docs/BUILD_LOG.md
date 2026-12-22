@@ -65,7 +65,7 @@ One line per notable step: date, what was done, notes.
 
 Notes, all times IST:
 
-- **The merge that fixes nothing.** For `b4e873c` the Detective named product code (`src/classes.js:7`). Try 1 changed it and failed SonarQube's coverage condition. Try 2 pinned the test to `2026-01-15T10:00:00Z` and passed every gate. The merge rule asked only whether a fix touches product code. Found on 22 December by reading all six merged diffs; the other five are proper fixes. The rule was changed after the run, by Tirion, in the entry above.
+- **The merge that fixes nothing.** For `b4e873c` the Detective named product code (`src/classes.js:7`). Try 1 changed it and failed SonarQube's coverage condition. Try 2 pinned the test to `2026-01-15T10:00:00Z` and passed every gate. The merge rule asked only whether a fix touches product code. Found on 22 December by reading all six merged diffs; the other five are proper fixes. The rule was changed after the run, by Tirion, in pull request #14 (the "Product-bug merge rule" entry above).
 - **SonarQube's two rejections.** `b4e873c` try 1: new code without coverage. `bf1d0cd` try 1: the time-bomb issue the crew itself had filed on that file.
 - **One gate could not run at first.** At 13:57 the gate for `bbfdc2d` got two void probes in a row; the crew logged it and tried again by itself, and the fix was merged later.
 - **One test excluded after the restart.** When harmonic-beacon was prepared again at 18:46, a LiveKit telemetry test failed one of the three control runs at the current time and was excluded. The report lists the same test among its flaky ones.
@@ -126,5 +126,6 @@ Notes, all times IST:
 | Locks, flaky gates, false merges (PR #13) | `sess_89cc584d212d16a4` | –              | claude-opus-5-5 | $9.70                   |
 | Report fixes (PR #11, resumed)          | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5 | $9.50                    |
 | Mirror names in a test (PR #12)         | `sess_60ac803d16e21426` | –                | claude-opus-5-5 | $0.18                   |
+| Product-bug merge rule (PR #14)        | `sess_dc60647b7d52a3f8` | 52m              | claude-opus-5-5 | $2.14                   |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.

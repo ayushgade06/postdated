@@ -36,7 +36,7 @@ The three real bombs, all found, fixed and merged by the crew alone:
 
 ### What went wrong that night
 
-- **One merge did not fix the bug.** [gym-pass #6](https://github.com/ayushgade06/pd-gym-pass-2/pull/6) (planted): the Detective said the bug is in product code. Try 1 changed that code and SonarQube turned it down for missing coverage. Try 2 only pinned the test to a fixed date. Every gate passed, the crew merged it, and the bug is still in `src/classes.js`. The crew's rule trusted fixes that touch only tests. It now leaves such a fix for a person ([`docs/BUILD_LOG.md`](docs/BUILD_LOG.md)).
+- **One merge did not fix the bug.** [gym-pass #6](https://github.com/ayushgade06/pd-gym-pass-2/pull/6) (planted): the Detective said the bug is in product code. Try 1 changed that code and SonarQube turned it down for missing coverage. Try 2 only pinned the test to a fixed date. Every gate passed, the crew merged it, and the bug is still in `src/classes.js`. The crew's rule trusted fixes that touch only tests. Since [pull request #14](https://github.com/ayushgade06/postdated/pull/14) it leaves such a fix for a person.
 - **The morning report has two slips.** It lists that merge under "Fixed overnight", and its headline says "login tests" where the 16 tests are contribution and tapestry route tests. The report is published as the crew wrote it.
 - **One test was left out after the restart.** When harmonic-beacon was prepared again, a telemetry test failed one of three control runs at the current time, so the crew excluded it from then on.
 - **The report came before the end.** It was due at 20:52, so it says 1,939 days decided. The last day was decided at about 21:46.
