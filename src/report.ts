@@ -202,12 +202,79 @@ export function nextStepFor(
 
 const TIRION_LIMIT = /limit/i;
 
-/** `G3: why`, with the gate id once however often the detail already repeats it (`G3 G3: why`, `G3: G3: why`). */
-export function gateReason(checkId: string, detail: string | null): string {
-  let rest = (detail ?? "").trim();
+/** A gate reason without its gate id, however often the line repeats it (`G3 G3: why`, `G3: G3: why`). */
+function withoutGateId(checkId: string, line: string): string {
+  let rest = line.trim();
   const lead = new RegExp(`^${checkId}\\b\\s*:?\\s*`);
   while (lead.test(rest)) rest = rest.replace(lead, "");
-  return rest ? `${checkId}: ${rest}` : checkId;
+  return rest;
+}
+
+/** The failure lines of the time gate (`src/timegate.ts`), each followed by `: <test>: <message>`. */
+const GATE_FAILURES: readonly { re: RegExp; what: string; when?: "day" | "instant" }[] = [
+  { re: /^fails today at \S+Z/, what: "fails today" },
+  { re: /^fails again 100 years ahead, at \S+Z/, what: "still fails 100 years ahead" },
+  { re: /^fails at (\S+Z) \(passed there before the fix\)/, what: "new failure", when: "day" },
+  { re: /^still fails at (\S+Z)/, what: "still fails", when: "day" },
+  { re: /^fails at (\S+Z)/, what: "still fails", when: "instant" },
+];
+
+const SHOWN_TIMES = 3;
+
+function timesText(times: ReadonlySet<string>, when: "day" | "instant"): string {
+  const all = [...times];
+  const more = all.length - SHOWN_TIMES;
+  const shown = all.slice(0, SHOWN_TIMES).join(", ");
+  return ` ${when === "day" ? "on" : "at"} ${shown}${more > 0 ? ` and ${plural(more, `more ${when}`)}` : ""}`;
+}
+
+/** The test a failure line names: a test id the ledger knows, else the text up to the message. */
+function testOf(text: string, known: readonly string[]): string {
+  let best = "";
+  for (const id of known) if (id.length > best.length && (text === id || text.startsWith(`${id}: `))) best = id;
+  return best || (text.split(": ")[0] as string);
+}
+
+/**
+ * A failed gate in a few words, without the assertion text: `G3 (new failure on 2027-11-07: 1 test)`. A line
+ * that names no test (the diff rules, SonarQube) is cut to its first clause, the others are counted.
+ */
+export function gateSummary(checkId: string, detail: string | null, knownTests: readonly string[] = []): string {
+  const failures = new Map<string, { times: Set<string>; tests: Set<string>; when: "day" | "instant" | undefined }>();
+  const others = new Set<string>();
+  for (const raw of (detail ?? "").split("\n")) {
+    const line = withoutGateId(checkId, raw);
+    if (!line) continue;
+    const kind = GATE_FAILURES.find((k) => k.re.test(line));
+    if (!kind) {
+      others.add(withoutStop(line.split(/ \(|, later than |: /)[0] as string));
+      continue;
+    }
+    const m = kind.re.exec(line) as RegExpExecArray;
+    const group = failures.get(kind.what) ?? { times: new Set(), tests: new Set(), when: kind.when };
+    failures.set(kind.what, group);
+    if (m[1]) group.times.add(kind.when === "day" ? m[1].slice(0, 10) : m[1]);
+    const test = line.slice(m[0].length).replace(/^: /, "");
+    if (test) group.tests.add(testOf(test, knownTests));
+  }
+  const parts = [...failures].map(([what, g]) => {
+    const tests = g.tests.size > 0 ? `: ${plural(g.tests.size, "test")}` : "";
+    return `${what}${g.when ? timesText(g.times, g.when) : ""}${tests}`;
+  });
+  const [first] = others;
+  if (first) parts.push(others.size > 1 ? `${first} and ${plural(others.size - 1, "more reason")}` : first);
+  return parts.length > 0 ? `${checkId} (${parts.join("; ")})` : checkId;
+}
+
+/** Every test of a target that ever failed, by id. */
+function failedTests(ledger: Ledger, targetId: string): string[] {
+  return (
+    ledger.db
+      .prepare(
+        "SELECT DISTINCT f.test_id AS id FROM failures f JOIN probes p ON p.id = f.probe_id WHERE p.target_id = ?",
+      )
+      .all(targetId) as { id: string }[]
+  ).map((r) => r.id);
 }
 
 /** Everything the report says, read from the ledger only: no clock, no model. */
@@ -231,18 +298,26 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     const more = voidDays.length > 5 ? ` and ${voidDays.length - 5} more` : "";
     corrections.push(`${plural(voidDays.length, "day")} stayed void, two probes void or timed out: ${shown}${more}.`);
   }
+  const flaky = new Map<string, Set<string>>();
   for (const b of bombs.filter((x) => x.status === "dismissed")) {
-    const tests = ledger.testsOfBomb(b.id);
     if (b.dismiss_reason === FLAKY_REASON) {
-      corrections.push(`Flaky on ${b.target_id}, dismissed because it ${FLAKY_REASON}: ${tests.join(", ")}.`);
+      const tests = flaky.get(b.target_id) ?? new Set();
+      flaky.set(b.target_id, tests);
+      for (const t of ledger.testsOfBomb(b.id)) tests.add(t);
     } else {
-      corrections.push(
-        `False alarm on ${b.target_id} at ${b.break_utc} dismissed: ${b.dismiss_reason ?? "no reason recorded"}.`,
-      );
+      const why = withoutStop(b.dismiss_reason ?? "no reason recorded");
+      corrections.push(`False alarm on ${b.target_id} at ${b.break_utc} dismissed: ${why}.`);
     }
+  }
+  for (const [target, tests] of flaky) {
+    const why = tests.size === 1 ? `it ${FLAKY_REASON}` : "they pass on re-run";
+    corrections.push(
+      `Flaky on ${target}: ${plural(tests.size, "test")} dismissed because ${why}: ${[...tests].join("; ")}.`,
+    );
   }
   let tries = 0;
   let g6: string | undefined;
+  let rejected = false;
   for (const b of bombs) {
     const attempts = ledger.attemptsOf(b.id);
     for (const [i, a] of attempts.entries()) {
@@ -250,11 +325,13 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
       const gates = ledger.gatesOf(a.id);
       const failed = gates.filter((g) => g.result === "fail");
       if (failed.length > 0) {
-        const why = failed.map((g) => gateReason(g.check_id, g.detail));
-        corrections.push(`Try ${a.number} for ${b.id} was rejected: ${why.join("; ")}.`);
+        const known = failedTests(ledger, b.target_id);
+        const why = failed.map((g) => gateSummary(g.check_id, g.detail, known));
+        corrections.push(`Try ${a.number} for ${b.id} was rejected: ${why.join(", ")}.`);
+        rejected = true;
       } else if (a.outcome === "failed" || a.outcome === "error") {
         const what = a.reason && TIRION_LIMIT.test(a.reason) ? "Tirion hit a limit on" : "No fix came from";
-        corrections.push(`${what} try ${a.number} for ${b.id}: ${a.reason ?? a.outcome}.`);
+        corrections.push(`${what} try ${a.number} for ${b.id}: ${withoutStop(a.reason ?? a.outcome)}.`);
       } else if (a.outcome === "diff" && gates.length === 0) {
         const gate = gateOfTry(ledger, a, attempts[i + 1]);
         const what = gate.broken
@@ -274,7 +351,8 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   }
   const restarts = restartTimes(ledger, shiftId);
   for (const at of restarts) corrections.push(`The crew restarted at ${instantText(at)}.`);
-  if (g6) corrections.push(`G6 was not run on any try: ${g6}.`);
+  if (g6) corrections.push(`G6 was not run on any try: ${withoutStop(g6)}.`);
+  if (rejected) corrections.push("The full detail of each rejected try is on its bomb page and in the ledger.");
 
   const merged: MergedFact[] = bombs
     .filter((b) => b.status === "merged")

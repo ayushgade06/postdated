@@ -5,7 +5,7 @@ import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUDGET_USED_UP, NO_MODEL_KEY } from "../src/agents.js";
 import { main, realCommandDeps } from "../src/cli.js";
-import { type AttemptRow, openLedger } from "../src/ledger.js";
+import { type AttemptRow, FLAKY_REASON, openLedger } from "../src/ledger.js";
 import {
   buildReport,
   calendarYear,
@@ -14,7 +14,7 @@ import {
   currentNote,
   currentReport,
   factNumbers,
-  gateReason,
+  gateSummary,
   instantText,
   linkPulls,
   MASTHEAD_DATE,
@@ -167,12 +167,13 @@ describe("reportFacts", () => {
       "740 of 750 target days were never decided.",
       "1 day stayed void, two probes void or timed out: gym 2027-05-05.",
       "False alarm on gym at 2027-01-20T18:51:48Z dismissed: the instant moved: 18:51:48 then 19:02:13.",
-      "Flaky on gym, dismissed because it passes on re-run: flaky t.",
+      "Flaky on gym: 1 test dismissed because it passes on re-run: flaky t.",
       `Try 1 for ${f.ids.renew} never reached the gate.`,
-      `Try 1 for ${f.ids.merged} was rejected: G3: still fails at 2027-03-14T12:00:00Z.`,
+      `Try 1 for ${f.ids.merged} was rejected: G3 (still fails on 2027-03-14).`,
       `No model key was set; ${f.ids.parked} was parked.`,
       "The crew restarted at 03:12:00 UTC on 28 December 2026.",
       "G6 was not run on any try: not built yet.",
+      "The full detail of each rejected try is on its bomb page and in the ledger.",
     ]);
   });
 
@@ -294,6 +295,27 @@ describe("reportFacts", () => {
       started_at: "2026-12-28T04:45:00.000Z",
     });
     expect(line()).toBe(`Try 1 for ${f.ids.renew} reached the gate, but the gate never finished.`);
+  });
+
+  it("groups flaky dismissals per target and ends every correction with one full stop", () => {
+    const f = fixture();
+    const at = "2026-12-28T02:00:00.000Z";
+    f.ledger.saveBomb({
+      shiftId: SHIFT,
+      targetId: "gym",
+      breakUtc: "2027-02-11T12:00:00Z",
+      status: "dismissed",
+      tests: ["flaky t", "flaky u"],
+      at,
+      dismissReason: FLAKY_REASON,
+    });
+    f.ledger.updateAttempt(`${f.ids.renew}-1`, { outcome: "failed", reason: "timed out in 5000ms.." });
+    const c = reportFacts(f.ledger, SHIFT, MODEL).corrections;
+    expect(c.filter((x) => x.startsWith("Flaky"))).toEqual([
+      "Flaky on gym: 2 tests dismissed because they pass on re-run: flaky t; flaky u.",
+    ]);
+    expect(c).toContain(`No fix came from try 1 for ${f.ids.renew}: timed out in 5000ms.`);
+    expect(c.every((x) => /[^.]\.$/.test(x))).toBe(true);
   });
 
   it("refuses an unknown shift", () => {
@@ -590,6 +612,40 @@ describe("small helpers", () => {
     expect(shortGateReason("x".repeat(200))).toBe(`${"x".repeat(120)}…`);
   });
 
+  it("sums a failed gate up in a few words, without assertion text", () => {
+    expect(gateSummary("G1", "G1: fails today at 2026-12-21T11:41:05Z: a.test.ts > t: Unable to find x.")).toBe(
+      "G1 (fails today: 1 test)",
+    );
+    const at = (day: string, test: string) =>
+      `G3: fails at ${day}T12:00:00Z (passed there before the fix): ${test}: Test timed out in 5000ms.`;
+    expect(gateSummary("G3", at("2027-11-07", "t"))).toBe("G3 (new failure on 2027-11-07: 1 test)");
+    const days = ["2027-01-01", "2027-01-31", "2027-02-28", "2027-03-01", "2027-03-31"];
+    expect(
+      gateSummary(
+        "G3",
+        [...days.map((d) => at(d, "t")), "G3: still fails at 2028-02-29T12:00:00Z: u: expected 1."].join("\n"),
+      ),
+    ).toBe(
+      "G3 (new failure on 2027-01-01, 2027-01-31, 2027-02-28 and 2 more days: 1 test; still fails on 2028-02-29: 1 test)",
+    );
+    expect(gateSummary("G2", "G2: fails at 2027-01-01T00:00:01Z: t: no")).toBe(
+      "G2 (still fails at 2027-01-01T00:00:01Z: 1 test)",
+    );
+    // Test ids can hold a colon: the ledger's ids tell two of them apart.
+    const g4 = ["auth: admits", "auth: refuses"]
+      .map((t) => `G4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: ${t}: expected Response {`)
+      .join("\n");
+    expect(gateSummary("G4", g4, ["auth", "auth: admits", "auth: refuses"])).toBe(
+      "G4 (still fails 100 years ahead: 2 tests)",
+    );
+    expect(
+      gateSummary(
+        "G7",
+        "G7: quality gate condition new_reliability_rating failed: 4 (GT 1)\nG7: new issue x:y at a.js:10: Time bomb.",
+      ),
+    ).toBe("G7 (quality gate condition new_reliability_rating failed and 1 more reason)");
+  });
+
   it("picks the calendar year and words the weather", () => {
     expect(calendarYear("2027-01-01", "2027-12-31")).toBe(2027);
     expect(calendarYear("2026-12-21", "2027-12-30")).toBe(2027);
@@ -606,11 +662,11 @@ describe("small helpers", () => {
   });
 
   it("writes each gate id once, links pull requests and words old notes anew", () => {
-    expect(gateReason("G3", "G3 G3: still fails")).toBe("G3: still fails");
-    expect(gateReason("G3", "G3: G3: still fails")).toBe("G3: still fails");
-    expect(gateReason("G3", "still fails")).toBe("G3: still fails");
-    expect(gateReason("G3", null)).toBe("G3");
-    expect(gateReason("G1", "G10 is not G1")).toBe("G1: G10 is not G1");
+    expect(gateSummary("G3", "G3 G3: odd")).toBe("G3 (odd)");
+    expect(gateSummary("G3", "G3: G3: odd")).toBe("G3 (odd)");
+    expect(gateSummary("G3", "odd")).toBe("G3 (odd)");
+    expect(gateSummary("G3", null)).toBe("G3");
+    expect(gateSummary("G1", "G10 is not G1")).toBe("G1 (G10 is not G1)");
     expect(pullText("https://github.com/o/r/pull/12")).toBe("pull request #12");
     expect(linkPulls("Merged in https://github.com/o/r/pull/1.")).toBe(
       "Merged in [pull request #1](https://github.com/o/r/pull/1).",
