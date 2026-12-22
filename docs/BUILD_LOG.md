@@ -40,6 +40,35 @@ One line per notable step: date, what was done, notes.
 - 2026-12-21 · M7 · Tests: 496 run, 480 pass, 16 skipped, with `test/gatekeeper.test.ts` run on its own (5 pass). In the full parallel run on this Windows host, 2 gatekeeper chain tests stop at `gated`. The same 2 fail on `main` too (checked in a worktree), so this is a load-timing flake in that test's fake clock, not M7. New-code line coverage: api 98.0, report 98.3, server 99.2, tracing 97.5, export covered by its tests; all files 93.6.
 - 2026-12-21 · M7 review fixes, no new dependency · Year Map: new day state `false_alarm` (grey `~`, counted apart) for days that fail only on dismissed false alarms (gym-pass: 40 days from 20 January); a failed day says how many tests a merged fix already covers (live: no day is fully `fixed`, because the merged bomb's days also fail on open bombs); months in one 4-column grid with the year over its first month. The Postdate: Needs you as a list, pull requests as `pull request #N` link text, weather as one mark per month plus a legend, gate id once, numbers line splits days run tonight from days kept, source line `Written by the Editor (model …)` or `Written from the template because …`. Proof: Plug test from ledger events; Backtest dropped from the page and export (route still `not_run`); Forecast of confirmed bombs on non-sample targets with pinned commit and a check command (live: 1 harmonic-beacon bomb, 7 planted gym-pass bombs left out); sweep probes in the trace folded per target with ledger durations. Tests: the gatekeeper fake clock no longer moves while a real git process runs (that is what left bombs at `gated` under load); the SonarQube stand-in client uses a 10 s timeout except in the timeout test.
 
+## The official run (added by Claude Code, from the crew's ledger and log)
+
+| | |
+| --- | --- |
+| Shift | `s-20261221-095335`, 740 days × 3 targets = 2,220 project-days, 2 workers |
+| Start and end | Mon 21 Dec 2026 15:23:35 IST to Tue 22 Dec 01:23:41 IST, ended by itself |
+| Days | 1,934 decided (1,887 failing), 1 void (harmonic-beacon 2028-03-06, two timeouts), 285 never decided |
+| Probes | 2,338 started for the sweep and for pinning (2,336 finished, 2 interrupted), and 513 for the time gate |
+| Repeated | 0 |
+| Restarts | 1: the plug test, 22:09 to 22:26 IST |
+| Longest quiet stretch | 6.54 h, 15:35 to 22:07 IST |
+| Bombs | 9 confirmed (3 real, 6 planted), 8 suspects dismissed |
+| Fix tries | 12 Tirion runs. 6 rejections: 5 by the time gate, 1 by SonarQube |
+| Merged | 2: project-room `bf1d0cd` (PR #2), gym-pass `b9a91d1` (PR #5). The log says 3, see below |
+| Left for a person | 2, product code: gym-pass `bdfb953` (PR #4), `bc67cf6` (PR #6) |
+| Parked | 3: harmonic-beacon `bbfdc2d` after 3 tries; gym-pass `b4e873c` and `b0fbb21`, time zone in product code |
+| Unfinished | 1: harmonic-beacon `bc6f389` |
+| Detective | 9 model calls, $0.12 |
+
+Notes, all times IST:
+
+- **An earlier try was stopped.** It started on 21 December at 13:24 and was stopped at 13:51: the gate could not copy files with `[id]` in their path. Tirion fixed that in PR #10 and the official run started fresh. Nothing from the first try is counted.
+- **The merge that did not happen.** At 16:49 the log says pd-gym-pass PR #1 (`bdeb118`) was merged. GitHub merged that pull request at 10:25, in the M6 live check above, and the mirror's `main` was reset to its snapshot before the night. `findPull` in `src/forge.ts` took the old merged pull request for the new try. The new fix (branch head `723bd6e8`) is not on `main`. Found on 22 December by comparing the log with GitHub.
+- **The stale lock.** At 16:58:09, during Tirion's try 2 for `bc6f389`, a 0-byte `index.lock` was left in that bomb's git worktree. The gate failed on it six times and the queue gave the job up at 17:45:34. The bomb stayed `fixing` and the log did not say the job was dead.
+- **The one manual touch.** At 22:10, during the plug test, with no crew, git or Tirion process running, that lock file was deleted by hand. Nothing else was touched. It could not revive the dead job.
+- **The quiet stretch starts at 15:35, not 15:23.** No heartbeat was written for 11.5 minutes while the targets were prepared, and a gap over 10 minutes breaks the stretch.
+- **SonarQube's one rejection.** Try 1 for `bf1d0cd` failed the gate on the time-bomb issue the crew had filed on that file. Try 2 is the same change with a comment added, and passed.
+- **The morning report** is written at 07:00 by a running crew. This shift ended at 01:23, so `postdated report` was run by hand on 22 December.
+
 ## Tirion sessions (added by Claude Code, from Tirion's own result files)
 
 | Step                                    | Tirion session          | Time             | Model           | Tirion's usage estimate |
@@ -50,5 +79,15 @@ One line per notable step: date, what was done, notes.
 | M2 probe (stream dropped, then resumed) | `sess_6d81b6b4d3044207` | 5m 37s + 22m 19s | claude-opus-5-5 | $1.06 + $4.24           |
 | M2 SonarQube S5443 fix                  | `sess_2e643d7ec359b07c` | 4m 21s           | claude-opus-5-5 | $0.63                   |
 | M3 durable night                        | `sess_0ca7f0adc3196fb9` | 43m 38s          | claude-opus-5-5 | $9.23                   |
+| M3 SonarQube S4335 fix                  | `sess_c6108211d9dde05c` | 5m 04s           | claude-haiku-5-5 | $0.09                  |
+| M4 bisect (stopped early, twice)        | `sess_c49e7cd304848ae7` | –                | –               | –                       |
+| M4 crash test fix                       | `sess_8bef9d4d72d04cca` | 25m 24s          | claude-opus-5-5 | $2.13                   |
+| M5 Detective and fixer                  | `sess_fa4dbe7c900b7d1e` | 37m 25s          | claude-opus-5-5 | $12.59                  |
+| M5 SonarQube S5850, S8786 fix (resumed) | `sess_737a0fb9a0483d65` | 3m 25s + 5m 07s  | claude-opus-5-5 | $0.47 + $0.60           |
+| M6 gate (stopped early, then resumed)   | `sess_9b8b4a87185ce141` | – + 32m 11s      | claude-opus-5-5 | – + $6.04               |
+| M7 Year Map and report                  | `sess_04098fec7604e4db` | 1h 20m           | claude-opus-5-5 | $14.54                  |
+| M7 review fixes                         | `sess_ed50eb3cd7963ffc` | 45m 24s          | claude-opus-5-5 | $9.57                   |
+| Doctor fix                              | `sess_b48a6b32d317e632` | 3m 15s           | claude-opus-5-5 | $0.28                   |
+| Gate fix for `[id]` paths (PR #10)      | `sess_1abb21527afa5a7b` | 34m 26s          | claude-opus-5-5 | $6.07                   |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.
