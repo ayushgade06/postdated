@@ -10,6 +10,7 @@ import {
   dayEventTarget,
   daysQueryPlan,
   eventsAfter,
+  falseMerge,
   forecastOf,
   groupSweepSteps,
   HttpError,
@@ -19,12 +20,22 @@ import {
   plugTest,
   shiftBombNumbers,
   shiftWindow,
+  shownBomb,
   worstState,
 } from "../src/api.js";
-import { FLAKY_REASON } from "../src/ledger.js";
+import { type BombRow, FLAKY_REASON } from "../src/ledger.js";
 import { numbersLine, reportFacts } from "../src/report.js";
 import { HOST, isPagePath, type LockServer, type ServerApi, startServer, staticFile } from "../src/server.js";
-import { DIFF, type Fixture, fixtureConfig, fixtureLedger, type Json, PR_URL, SHIFT } from "./ledger-fixture.js";
+import {
+  DIFF,
+  type Fixture,
+  fixtureConfig,
+  fixtureLedger,
+  forgeOldMerge,
+  type Json,
+  PR_URL,
+  SHIFT,
+} from "./ledger-fixture.js";
 
 async function freePort(): Promise<number> {
   const s = createServer();
@@ -147,6 +158,33 @@ describe("the read-only API", () => {
     const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
     expect(web.tonightNumbers(detail, bombs).confirmed).toBe(3);
     expect(numbersLine(reportFacts(f.ledger, SHIFT, "model"))).toContain(" · 3 bombs (3 on planted samples) · ");
+  });
+
+  it("shows a false merge as left for a person in every answer, and keeps a true merge merged", async () => {
+    const { get, f } = await serve();
+    const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
+    const id = f.ids.merged;
+    const before = (await get(`/api/shifts/${SHIFT}/days`)).body;
+    expect(before.find((d: Json) => d.date === "2027-03-14").state).toBe("fixed");
+    expect(falseMerge(f.ledger, id)).toBeUndefined();
+    expect(shownBomb(f.ledger, f.ledger.getBomb(id) as BombRow).status).toBe("merged");
+
+    forgeOldMerge(f);
+    expect(falseMerge(f.ledger, id)).toMatchObject({ pullText: "pull request #1", tryNumber: 2 });
+    const detail = (await get(`/api/shifts/${SHIFT}`)).body;
+    expect(detail.bombs).toEqual({ needs_human: 2, parked: 1, dismissed: 2 });
+    expect(detail.bombsConfirmed).toBe(3);
+    expect(detail.needsYou).toBe(3);
+    const bombs = (await get(`/api/shifts/${SHIFT}/bombs`)).body;
+    expect(bombs.find((b: Json) => b.id === id)).toMatchObject({ status: "needs_human", mergedAt: null });
+    expect(web.tonightNumbers(detail, bombs)).toMatchObject({ fixed: 0, needsYou: 3 });
+    const days = (await get(`/api/shifts/${SHIFT}/days`)).body;
+    expect(days.find((d: Json) => d.date === "2027-03-14").state).toBe("failed");
+    expect(days.some((d: Json) => d.state === "fixed")).toBe(false);
+    const page = (await get(`/api/bombs/${id}`)).body;
+    expect(page.status).toBe("needs_human");
+    expect(page.dismissReason).toContain("merged before this try started");
+    expect(f.ledger.getBomb(id)?.status).toBe("merged");
   });
 
   it("counts Needs you by one rule: an unfinished bomb is the reader's only once the shift has ended", async () => {

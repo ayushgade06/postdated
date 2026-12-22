@@ -20,6 +20,7 @@ import {
   tokensOf,
 } from "./agents.js";
 import {
+  falseMerge,
   gateProbeCount,
   isPlantedSample,
   needsReader,
@@ -198,6 +199,24 @@ function gateOfTry(ledger: Ledger, a: AttemptRow, next: AttemptRow | undefined):
   return { reached: true, broken: `${plural(broken.length, "time")} (${shortGateReason(last.message)})` };
 }
 
+/** The next step of a false merge (see `falseMerge`), or undefined. `postdated ship` refuses a merged bomb. */
+function falseMergeStep(ledger: Ledger, bombId: string): string | undefined {
+  const f = falseMerge(ledger, bombId);
+  if (!f) return undefined;
+  return `${f.reason.charAt(0).toUpperCase()}${f.reason.slice(1)}; apply the fix on its bomb page by hand.`;
+}
+
+/** When the crew logged the bomb's merge (`pr.merge`) in the shift, if it did. */
+function mergeLogAt(ledger: Ledger, shiftId: string, bombId: string): string | undefined {
+  const row = ledger.db
+    .prepare(
+      `SELECT at FROM events WHERE shift_id = ? AND kind = 'pr.merge'
+       AND (bomb_id = ? OR json_extract(data_json, '$.bombId') = ?) ORDER BY id LIMIT 1`,
+    )
+    .get(shiftId, bombId, bombId) as { at: string } | undefined;
+  return row?.at;
+}
+
 export function nextStepFor(
   bomb: { id: string; status: string; dismiss_reason: string | null },
   pullUrl: string | null,
@@ -372,6 +391,17 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     if (b.dismiss_reason === BUDGET_USED_UP) corrections.push(`The model budget was used up; ${b.id} was parked.`);
     else if (b.dismiss_reason === NO_MODEL_KEY) corrections.push(`No model key was set; ${b.id} was parked.`);
   }
+  for (const b of bombs) {
+    const f = falseMerge(ledger, b.id);
+    if (!f) continue;
+    const logged = mergeLogAt(ledger, shiftId, b.id);
+    const line = logged
+      ? `The crew's log line at ${instantText(logged)} that ${b.id} was merged`
+      : `The merge logged for ${b.id}`;
+    corrections.push(
+      `${line} is wrong: ${f.pullText} was merged at ${instantText(f.mergedAt)}, before try ${f.tryNumber} started, so the fix is not on main.`,
+    );
+  }
   const restarts = restartTimes(ledger, shiftId);
   for (const at of restarts) corrections.push(`The crew restarted at ${instantText(at)}.`);
   if (g6) corrections.push(`G6 was not run on any try: ${withoutStop(g6)}.`);
@@ -404,7 +434,9 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
         planted: isPlanted(b.target_id),
         breakUtc: b.break_utc,
         status: b.status,
-        nextStep: nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken),
+        nextStep:
+          falseMergeStep(ledger, b.id) ??
+          nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken),
         pullRequest: pull?.url ?? null,
         pullNumber: pull?.number ?? null,
       };

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUDGET_USED_UP, NO_MODEL_KEY } from "../src/agents.js";
+import { falseMerge } from "../src/api.js";
 import { main, realCommandDeps } from "../src/cli.js";
 import { type AttemptRow, FLAKY_REASON, openLedger } from "../src/ledger.js";
 import {
@@ -43,7 +44,7 @@ import {
   writerNoteFor,
 } from "../src/report.js";
 import { closeWorlds, START, world } from "./crew-harness.js";
-import { type Fixture, fixtureLedger, MERGED, PASS_TEST, PR_URL, SHIFT } from "./ledger-fixture.js";
+import { type Fixture, fixtureLedger, forgeOldMerge, MERGED, PASS_TEST, PR_URL, SHIFT } from "./ledger-fixture.js";
 
 const MODEL = "anthropic:claude-sonnet-5-5";
 const usage = { inputTokens: 2_000, outputTokens: 120 };
@@ -370,6 +371,34 @@ describe("reportFacts", () => {
     expect(numbersLine(none)).toContain(" · 3 bombs · ");
     expect(web.numbersText(none)).toBe(numbersLine(none));
     expect(EDITOR_INSTRUCTIONS).toContain("Never present a planted bomb as a real project's");
+  });
+
+  it("does not report a merge the try did not make: Needs you and a correction instead; a true merge stays", () => {
+    const f = fixture();
+    const id = f.ids.merged;
+    expect(falseMerge(f.ledger, id)).toBeUndefined();
+    forgeOldMerge(f, false);
+    const quiet = reportFacts(f.ledger, SHIFT, MODEL).corrections;
+    expect(quiet).toContain(
+      `The merge logged for ${id} is wrong: pull request #1 was merged at 00:30:00 UTC on 28 December 2026, before try 2 started, so the fix is not on main.`,
+    );
+    forgeOldMerge(f);
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    expect(facts.merged).toEqual([]);
+    expect(facts.bombs).toEqual({ needs_human: 2, parked: 1, dismissed: 2 });
+    expect(facts.needsYou.find((x) => x.bombId === id)?.nextStep).toBe(
+      "The crew logged a merge, but pull request #1 was merged before this try started, so the fix is not on main; apply the fix on its bomb page by hand.",
+    );
+    expect(facts.corrections).toContain(
+      `The crew's log line at 06:00:00 UTC on 28 December 2026 that ${id} was merged is wrong: pull request #1 was merged at 00:30:00 UTC on 28 December 2026, before try 2 started, so the fix is not on main.`,
+    );
+    const report = buildReport(facts, { kind: "skipped", reason: "x" }, "t");
+    expect(report.headline).toBe("3 time bombs found. None fixed yet.");
+    const md = reportMarkdown(report);
+    expect(md).toContain("Nothing was merged tonight.");
+    expect(md).not.toContain("postdated ship --bomb");
+    // The ledger keeps what the crew wrote.
+    expect(f.ledger.getBomb(id)?.status).toBe("merged");
   });
 
   it("refuses an unknown shift", () => {
