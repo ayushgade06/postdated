@@ -129,5 +129,6 @@ Notes, all times IST:
 | Report fixes (PR #11, resumed)            | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5  | $9.50                   |
 | Mirror names in a test (PR #12)           | `sess_60ac803d16e21426` | –                | claude-opus-5-5  | $0.18                   |
 | Product-bug merge rule (PR #14)           | `sess_dc60647b7d52a3f8` | 52m              | claude-opus-5-5  | $2.14                   |
+| Report redesign (PR #17, resumed)         | `sess_8a8160467abc69be` | –                | claude-opus-5-5  | $11.98                  |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.
