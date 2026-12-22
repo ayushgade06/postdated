@@ -25,6 +25,9 @@
   test file and looks for later dates in added lines. A test that changes its own input instead (the live renew.js
   fix moves a purchase on 29 February to the 28th) passes G5; that fix also touched product code, so it was left
   for a person and not merged.
+- **The gates cannot see where the bug is.** A test pinned to a fixed date passes G1 to G7 while the wrong date logic
+  stays in product code (b4e873c). Only the Detective's `in_test` catches that: with `in_test` false a test-only try
+  is left for a person, not merged; a bomb without a finding (`in_test` null) is merged as before.
 - **Bombs without a known file are not in `bombs.json`.** Node 22's JUnit names no test file, so a bomb with no
   Detective `file` and no failure that names a file is left out of the SonarQube report (on gym-pass: the card and
   classes bombs). External issues on test files do show up in SonarQube Cloud (checked live: `test/pass.test.js`

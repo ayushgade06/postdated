@@ -401,6 +401,25 @@ describe("reportFacts", () => {
     expect(f.ledger.getBomb(id)?.status).toBe("merged");
   });
 
+  it("says a test-only fix of a product-code bug changes only tests, in the facts and in report.md", () => {
+    const f = fixture();
+    const id = f.ids.renew;
+    const url = "https://github.com/o/pd-gym/pull/3";
+    f.ledger.savePull({ attempt_id: `${id}-1`, repo: "o/pd-gym", number: 3, url, state: "OPEN", merged_at: null });
+    const step = () => reportFacts(f.ledger, SHIFT, MODEL).needsYou.find((x) => x.bombId === id)?.nextStep;
+    // No finding on the bomb yet: today's words.
+    expect(step()).toBe("Review pull request #3 and merge or close it: the fix changes product code.");
+    f.ledger.updateBomb(id, { in_test: 0 }, "2026-12-28T07:00:00.000Z");
+    const testOnly =
+      "Review pull request #3 and fix the product code by hand: the fix changes only tests, but the bug is in product code.";
+    expect(step()).toBe(testOnly);
+    const md = reportMarkdown(buildReport(reportFacts(f.ledger, SHIFT, MODEL), { kind: "skipped", reason: "x" }, "t"));
+    expect(md).toContain("fix the product code by hand: the fix changes only tests, but the bug is in product code.");
+    expect(md).not.toContain("merge or close it: the fix changes product code.");
+    f.ledger.updateBomb(id, { in_test: 1 }, "2026-12-28T07:00:00.000Z");
+    expect(step()).toBe("Review pull request #3 and merge or close it: the fix changes product code.");
+  });
+
   it("refuses an unknown shift", () => {
     const f = fixture();
     expect(() => reportFacts(f.ledger, "nope", MODEL)).toThrow("No shift nope");
@@ -687,6 +706,22 @@ describe("small helpers", () => {
       "Review the pull request and merge or close it: the fix changes product code.",
     );
     expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, null, MODEL)).toBe(
+      "Read the last try on its bomb page and finish the fix by hand.",
+    );
+    const bug = { id: "b1", status: "needs_human", dismiss_reason: null, in_test: 0 };
+    expect(nextStepFor(bug, "https://github.com/o/r/pull/2", MODEL, undefined, { touches_product: 0 })).toBe(
+      "Review pull request #2 and fix the product code by hand: the fix changes only tests, but the bug is in product code.",
+    );
+    expect(nextStepFor(bug, "https://github.com/o/r/pull/2", MODEL, undefined, { touches_product: 1 })).toBe(
+      "Review pull request #2 and merge or close it: the fix changes product code.",
+    );
+    expect(
+      nextStepFor({ ...bug, in_test: 1 }, "https://github.com/o/r/pull/2", MODEL, undefined, { touches_product: 0 }),
+    ).toBe("Review pull request #2 and merge or close it: the fix changes product code.");
+    expect(
+      nextStepFor({ ...bug, in_test: null }, "https://github.com/o/r/pull/2", MODEL, undefined, { touches_product: 0 }),
+    ).toBe("Review pull request #2 and merge or close it: the fix changes product code.");
+    expect(nextStepFor(bug, null, MODEL, undefined, { touches_product: 0 })).toBe(
       "Read the last try on its bomb page and finish the fix by hand.",
     );
     expect(nextStepFor({ id: "b1", status: "diagnosed", dismiss_reason: null }, null, MODEL)).toBe(
