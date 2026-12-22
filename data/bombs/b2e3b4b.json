@@ -8,6 +8,7 @@
   "cause": null,
   "pullRequest": null,
   "mergedAt": null,
+  "bugStillInProduct": false,
   "sonarIssue": null,
   "shift": "s-20261222-065212",
   "class": null,
@@ -48,36 +49,43 @@
     "stamps": [
       {
         "id": "G1",
+        "name": "the whole suite passes today",
         "result": "NOT RUN",
         "detail": "not reached"
       },
       {
         "id": "G2",
+        "name": "passes one second before and after the break",
         "result": "NOT RUN",
         "detail": "not reached"
       },
       {
         "id": "G3",
+        "name": "no new failure on risky days",
         "result": "NOT RUN",
         "detail": "not reached"
       },
       {
         "id": "G4",
+        "name": "still passes 100 years ahead",
         "result": "NOT RUN",
         "detail": "not reached"
       },
       {
         "id": "G5",
+        "name": "the fix obeys the rules for diffs",
         "result": "NOT RUN",
         "detail": "not reached"
       },
       {
         "id": "G6",
+        "name": "a second fixer reviews the fix",
         "result": "NOT RUN",
         "detail": "not reached"
       },
       {
         "id": "G7",
+        "name": "SonarQube's quality gate",
         "result": "NOT RUN",
         "detail": "not reached"
       }

@@ -8,6 +8,7 @@
   "cause": "annualExpiry adds a fixed 365 days to the purchase time. When the following year contains 29 Feb (purchases from 2027-03-01 to 2028-03-01), the expiry lands one day early instead of on the same calendar day next year.",
   "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/4",
   "mergedAt": null,
+  "bugStillInProduct": false,
   "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKcxNB3xf2QhHOD8JEG",
   "shift": "s-20261222-065212",
   "class": "leap_day",
@@ -55,36 +56,43 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "FAILED",
           "detail": "G3: still fails at 2028-02-29T12:00:00Z: an annual pass expires on the same day next year: Expected values to be strictly deep-equal:+ actual - expected  [    1,+   28-   29  ]"
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "NOT RUN",
           "detail": "not reached"
         }
@@ -102,36 +110,43 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "PASSED",
           "detail": ""
         }
@@ -143,36 +158,43 @@
     "stamps": [
       {
         "id": "G1",
+        "name": "the whole suite passes today",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G2",
+        "name": "passes one second before and after the break",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G3",
+        "name": "no new failure on risky days",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G4",
+        "name": "still passes 100 years ahead",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G5",
+        "name": "the fix obeys the rules for diffs",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G6",
+        "name": "a second fixer reviews the fix",
         "result": "NOT RUN",
         "detail": "not built yet"
       },
       {
         "id": "G7",
+        "name": "SonarQube's quality gate",
         "result": "PASSED",
         "detail": ""
       }

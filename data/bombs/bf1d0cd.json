@@ -8,6 +8,7 @@
   "cause": "The test hard-codes the claim expiry as 2027-01-01T00:00:00.000Z. Once the clock reaches that instant the server rejects the claim with 'Claim expiry must be in the future', so the claim is never acquired and later steps read a null claim.",
   "pullRequest": "https://github.com/ayushgade06/pd-project-room-2/pull/1",
   "mergedAt": "2026-12-22T08:01:15Z",
+  "bugStillInProduct": false,
   "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-project-room-2&open=AaKcoKncTYcgwpVuaW4Q",
   "shift": "s-20261222-065212",
   "class": "fixed_date",
@@ -67,38 +68,45 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "FAILED",
-          "detail": "G7: quality gate condition new_reliability_rating failed: 4 (GT 1)\nG7: new issue external_postdated:time-bomb at tests/begin-scope-retry.test.js:10: Time bomb: fails from 2027-01-01T00:00:00Z (4 tests). Postdated bomb bf1d0cd"
+          "detail": "G7: quality gate condition reliability of the new code failed: 4 (GT 1)\nG7: new issue external_postdated:time-bomb at tests/begin-scope-retry.test.js:10: Time bomb: fails from 2027-01-01T00:00:00Z (4 tests). Postdated bomb bf1d0cd"
         }
       ]
     },
@@ -114,36 +122,43 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "PASSED",
           "detail": ""
         }
@@ -155,36 +170,43 @@
     "stamps": [
       {
         "id": "G1",
+        "name": "the whole suite passes today",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G2",
+        "name": "passes one second before and after the break",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G3",
+        "name": "no new failure on risky days",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G4",
+        "name": "still passes 100 years ahead",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G5",
+        "name": "the fix obeys the rules for diffs",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G6",
+        "name": "a second fixer reviews the fix",
         "result": "NOT RUN",
         "detail": "not built yet"
       },
       {
         "id": "G7",
+        "name": "SonarQube's quality gate",
         "result": "PASSED",
         "detail": ""
       }

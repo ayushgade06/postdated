@@ -95,42 +95,6 @@
         "pullNumber": 1
       },
       {
-        "bombId": "b9a91d1",
-        "target": "gym-pass",
-        "planted": true,
-        "breakUtc": "2027-03-01T18:00:00Z",
-        "tests": [
-          "a recent visit is counted"
-        ],
-        "cause": "The test uses a hard-coded visit at 2026-12-01T18:00:00Z and compares it with the real clock (new Date()). The 90-day window ends at 2027-03-01T18:00:00Z, after which the visit is no longer recent and the count drops to 0. The product code in src/visits.js is correct.",
-        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/2",
-        "pullNumber": 2
-      },
-      {
-        "bombId": "bdeb118",
-        "target": "gym-pass",
-        "planted": true,
-        "breakUtc": "2027-03-14T09:30:00Z",
-        "tests": [
-          "a current pass is valid"
-        ],
-        "cause": "The test fixture hard-codes validUntil as 2027-03-14T09:30:00Z, and the test compares it with the real current time, so it fails once the clock reaches that instant. The product code is correct, since validity is exclusive of the end instant.",
-        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/3",
-        "pullNumber": 3
-      },
-      {
-        "bombId": "b4e873c",
-        "target": "gym-pass",
-        "planted": true,
-        "breakUtc": "2027-03-27T01:00:00Z",
-        "tests": [
-          "tomorrow's class starts at the same London hour"
-        ],
-        "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but on UK clock-change days (2027-03-28 and 2027-10-31) a local day is 23 or 25 hours, so the London hour shifts by one. The product code must add a calendar day in the target zone instead of a fixed 24 hours.",
-        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/6",
-        "pullNumber": 6
-      },
-      {
         "bombId": "bbfdc2d",
         "target": "harmonic-beacon",
         "planted": false,
@@ -153,6 +117,45 @@
         "cause": "The ticketRow fixture hard-codes expiresAt to 2027-08-05T00:00:00.000Z (and the seeded web session uses the same date). Once the clock reaches that instant the ticket is expired, so every login returns 401 and the auth helper tests fail the same way.",
         "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2",
         "pullNumber": 2
+      },
+      {
+        "bombId": "b9a91d1",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-01T18:00:00Z",
+        "tests": [
+          "a recent visit is counted"
+        ],
+        "cause": "The test uses a hard-coded visit at 2026-12-01T18:00:00Z and compares it with the real clock (new Date()). The 90-day window ends at 2027-03-01T18:00:00Z, after which the visit is no longer recent and the count drops to 0. The product code in src/visits.js is correct.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/2",
+        "pullNumber": 2
+      },
+      {
+        "bombId": "bdeb118",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-14T09:30:00Z",
+        "tests": [
+          "a current pass is valid"
+        ],
+        "cause": "The test fixture hard-codes validUntil as 2027-03-14T09:30:00Z, and the test compares it with the real current time, so it fails once the clock reaches that instant. The product code is correct, since validity is exclusive of the end instant.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/3",
+        "pullNumber": 3
+      }
+    ],
+    "mergedNotFixed": [
+      {
+        "bombId": "b4e873c",
+        "target": "gym-pass",
+        "planted": true,
+        "breakUtc": "2027-03-27T01:00:00Z",
+        "tests": [
+          "tomorrow's class starts at the same London hour"
+        ],
+        "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but on UK clock-change days (2027-03-28 and 2027-10-31) a local day is 23 or 25 hours, so the London hour shifts by one. The product code must add a calendar day in the target zone instead of a fixed 24 hours.",
+        "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/6",
+        "pullNumber": 6,
+        "file": "src/classes.js"
       }
     ],
     "open": [
@@ -192,7 +195,11 @@
         "planted": true,
         "breakUtc": "2027-01-01T00:00:00Z",
         "status": "needs_human",
+        "title": "Review pull request #1",
+        "why": "the fix changes product code, and the crew never merges that on its own.",
         "nextStep": "Review pull request #1 and merge or close it: the fix changes product code.",
+        "tests": 1,
+        "cause": "weekCode prefixes the calendar year (getUTCFullYear) to the ISO week number instead of using the ISO week-year. On 2027-01-01 the ISO week is 53 of 2026, so the code becomes 2027-W53 and sorts after 2027-W01 for the following week.",
         "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/1",
         "pullNumber": 1
       },
@@ -202,7 +209,11 @@
         "planted": true,
         "breakUtc": "2027-03-01T00:00:00Z",
         "status": "needs_human",
+        "title": "Review pull request #4",
+        "why": "the fix changes product code, and the crew never merges that on its own.",
         "nextStep": "Review pull request #4 and merge or close it: the fix changes product code.",
+        "tests": 1,
+        "cause": "annualExpiry adds a fixed 365 days to the purchase time. When the following year contains 29 Feb (purchases from 2027-03-01 to 2028-03-01), the expiry lands one day early instead of on the same calendar day next year.",
         "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/4",
         "pullNumber": 4
       },
@@ -212,7 +223,11 @@
         "planted": true,
         "breakUtc": "2027-10-30T01:00:00Z",
         "status": "parked",
+        "title": "Fix it by hand",
+        "why": "the crew stopped: the Detective found no safe automatic fix.",
         "nextStep": "Read the finding on its bomb page and fix it by hand.",
+        "tests": 1,
+        "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but a local day is 23 or 25 hours on UK clock-change days. From 2027-10-30T01:00Z, when the next 24 hours cross the UK DST end, tomorrow's class lands one local hour off.",
         "pullRequest": null,
         "pullNumber": null
       },
@@ -222,23 +237,51 @@
         "planted": true,
         "breakUtc": "2028-01-01T00:00:00Z",
         "status": "needs_human",
+        "title": "Review pull request #5",
+        "why": "the fix changes product code, and the crew never merges that on its own.",
         "nextStep": "Review pull request #5 and merge or close it: the fix changes product code.",
+        "tests": 1,
+        "cause": "weekCode prefixes the calendar year (getUTCFullYear) to an ISO week number. On 2028-01-01 the date still belongs to ISO week 52 of 2027, so it is coded 2028-W52 and sorts after 2028-W01 for the next week. It should use the ISO week-year, i.e. the year of the Thursday of that week.",
         "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/5",
         "pullNumber": 5
       }
     ],
     "inProgress": [],
-    "corrections": [
-      "False alarm on gym-pass (planted sample) at 2027-01-21T06:57:58Z dismissed: instant moves with the start time: 2027-01-21T06:57:58Z, then 2027-01-21T07:15:46Z.",
-      "Flaky on harmonic-beacon: 3 tests dismissed because they pass on re-run: src/lib/__tests__/livekit-target-monitor.test.ts > LiveKit target-side monitor > writes bounded, credential-free target telemetry and a final summary; src/app/session/[id]/__tests__/page.test.tsx > applies authoritative 6→9→12 capacity heartbeats without reconnecting or replacing the room; src/components/session/__tests__/ThumbnailSender.test.tsx > ThumbnailSender > switches the tapestry camera explicitly without requesting or changing audio.",
-      "Try 1 for bf1d0cd was rejected: G7 (quality gate condition new_reliability_rating failed and 1 more reason).",
-      "Try 1 for bc67cf6 was rejected: G3 (still fails on 2028-02-29: 1 test).",
-      "Try 1 for b4e873c was rejected: G7 (quality gate condition new_coverage failed).",
-      "Try 1 for bbfdc2d was rejected: G4 (still fails 100 years ahead: 5 tests).",
-      "The crew restarted at 13:14:36 UTC on 22 December 2026.",
-      "G6 was not run on any try: not built yet.",
-      "The full detail of each rejected try is on its bomb page and in the ledger."
-    ],
+    "wrong": {
+      "turnedDown": [
+        "project-room, breaks on 1 January 2027: SonarQube turned down the first fix (reliability of the new code, and 1 more reason).",
+        "gym-pass (planted sample), breaks on 1 March 2027: our time check turned down the first fix. 1 test still failed on 29 February 2028.",
+        "gym-pass (planted sample), breaks on 27 March 2027: SonarQube turned down the first fix (test coverage of the new code).",
+        "harmonic-beacon, breaks on 5 August 2027: our time check turned down the first fix. 5 tests still failed 100 years ahead."
+      ],
+      "falseAlarms": {
+        "count": 4,
+        "items": [
+          {
+            "text": "A failure on gym-pass (planted sample) at 21 January 2027, 06:57:58 UTC was dismissed: the failing moment moved each time we searched for it, so the date was not the cause.",
+            "tests": [
+              "a file written just now is fresh for 30 days"
+            ],
+            "moments": [
+              "06:57:58 UTC on 21 January 2027",
+              "07:15:46 UTC on 21 January 2027"
+            ]
+          },
+          {
+            "text": "3 tests on harmonic-beacon failed once and passed when run again, so we dismissed them.",
+            "tests": [
+              "src/lib/__tests__/livekit-target-monitor.test.ts > LiveKit target-side monitor > writes bounded, credential-free target telemetry and a final summary",
+              "src/app/session/[id]/__tests__/page.test.tsx > applies authoritative 6→9→12 capacity heartbeats without reconnecting or replacing the room",
+              "src/components/session/__tests__/ThumbnailSender.test.tsx > ThumbnailSender > switches the tapestry camera explicitly without requesting or changing audio"
+            ]
+          }
+        ]
+      },
+      "night": [
+        "The crew restarted at 13:14:36 UTC on 22 December 2026.",
+        "The check that a second fixer reviews the fix was not run on any try: not built yet."
+      ]
+    },
     "weather": {
       "year": 2027,
       "months": [

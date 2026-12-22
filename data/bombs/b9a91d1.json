@@ -8,6 +8,7 @@
   "cause": "The test uses a hard-coded visit at 2026-12-01T18:00:00Z and compares it with the real clock (new Date()). The 90-day window ends at 2027-03-01T18:00:00Z, after which the visit is no longer recent and the count drops to 0. The product code in src/visits.js is correct.",
   "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/2",
   "mergedAt": "2026-12-22T08:09:00Z",
+  "bugStillInProduct": false,
   "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKcxN_hGl5p6JeAgS0s",
   "shift": "s-20261222-065212",
   "class": "rolling_window",
@@ -55,36 +56,43 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "PASSED",
           "detail": ""
         }
@@ -96,36 +104,43 @@
     "stamps": [
       {
         "id": "G1",
+        "name": "the whole suite passes today",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G2",
+        "name": "passes one second before and after the break",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G3",
+        "name": "no new failure on risky days",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G4",
+        "name": "still passes 100 years ahead",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G5",
+        "name": "the fix obeys the rules for diffs",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G6",
+        "name": "a second fixer reviews the fix",
         "result": "NOT RUN",
         "detail": "not built yet"
       },
       {
         "id": "G7",
+        "name": "SonarQube's quality gate",
         "result": "PASSED",
         "detail": ""
       }

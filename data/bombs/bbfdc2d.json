@@ -8,6 +8,7 @@
   "cause": "The ticketRow fixture hard-codes expiresAt to 2027-08-05T00:00:00.000Z (and the seeded web session uses the same date). Once the clock reaches that instant the ticket is expired, so every login returns 401 and the auth helper tests fail the same way.",
   "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2",
   "mergedAt": "2026-12-22T08:55:03Z",
+  "bugStillInProduct": false,
   "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-harmonic-beacon-webapp&open=AaKcoDB8FasSVWSF-HMn",
   "shift": "s-20261222-065212",
   "class": "fixed_date",
@@ -103,36 +104,43 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "FAILED",
           "detail": "G4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireAttendee > admits a ticket holder: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requirePrincipal > resolves an attendee cookie into its ticket: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireSessionAccess > admits the attendee whose ticket names the event: expected Response { status: 401, statusText: '', headers: Headers { 'content-type': 'application/json' }, body: ReadableStream { locked: false, state: 'readable', supportsBYOB: true }, bodyUsed: false\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireSessionAccess > refuses a Session 1 ticket at Session 2's room: expected 401 to be 403 // Object.is equality\nG4: fails again 100 years ahead, at 2127-08-05T00:00:00Z: src/lib/__tests__/auth.test.ts > requireStaff > refuses an attendee reaching for an operator route: expected 401 to be 403 // Object.is equality"
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "NOT RUN",
           "detail": "not reached"
         }
@@ -150,36 +158,43 @@
       "gates": [
         {
           "id": "G1",
+          "name": "the whole suite passes today",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G2",
+          "name": "passes one second before and after the break",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G3",
+          "name": "no new failure on risky days",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G4",
+          "name": "still passes 100 years ahead",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G5",
+          "name": "the fix obeys the rules for diffs",
           "result": "PASSED",
           "detail": ""
         },
         {
           "id": "G6",
+          "name": "a second fixer reviews the fix",
           "result": "NOT RUN",
           "detail": "not built yet"
         },
         {
           "id": "G7",
+          "name": "SonarQube's quality gate",
           "result": "PASSED",
           "detail": ""
         }
@@ -191,36 +206,43 @@
     "stamps": [
       {
         "id": "G1",
+        "name": "the whole suite passes today",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G2",
+        "name": "passes one second before and after the break",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G3",
+        "name": "no new failure on risky days",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G4",
+        "name": "still passes 100 years ahead",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G5",
+        "name": "the fix obeys the rules for diffs",
         "result": "PASSED",
         "detail": ""
       },
       {
         "id": "G6",
+        "name": "a second fixer reviews the fix",
         "result": "NOT RUN",
         "detail": "not built yet"
       },
       {
         "id": "G7",
+        "name": "SonarQube's quality gate",
         "result": "PASSED",
         "detail": ""
       }

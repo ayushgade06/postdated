@@ -9,6 +9,7 @@
     "cause": null,
     "pullRequest": null,
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": null
   },
   {
@@ -21,6 +22,7 @@
     "cause": "The test fixtures use a hard-coded FUTURE = new Date('2027-01-01T00:00:00Z') as the expiresAt of the web session and ticket entitlement. Once the clock reaches that instant, resolveRoomViewer treats them as expired and returns 401 for every request. The same hard-coded constant is in the hands readonly test.",
     "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/1",
     "mergedAt": "2026-12-22T08:03:32Z",
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-harmonic-beacon-webapp&open=AaKYHQ8O5ts82FDY2zI2"
   },
   {
@@ -33,6 +35,7 @@
     "cause": "weekCode prefixes the calendar year (getUTCFullYear) to the ISO week number instead of using the ISO week-year. On 2027-01-01 the ISO week is 53 of 2026, so the code becomes 2027-W53 and sorts after 2027-W01 for the following week.",
     "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/1",
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKclDC2H2ao6rPu_uDL"
   },
   {
@@ -45,6 +48,7 @@
     "cause": "The test hard-codes the claim expiry as 2027-01-01T00:00:00.000Z. Once the clock reaches that instant the server rejects the claim with 'Claim expiry must be in the future', so the claim is never acquired and later steps read a null claim.",
     "pullRequest": "https://github.com/ayushgade06/pd-project-room-2/pull/1",
     "mergedAt": "2026-12-22T08:01:15Z",
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-project-room-2&open=AaKcoKncTYcgwpVuaW4Q"
   },
   {
@@ -57,6 +61,7 @@
     "cause": null,
     "pullRequest": null,
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": null
   },
   {
@@ -69,6 +74,7 @@
     "cause": "annualExpiry adds a fixed 365 days to the purchase time. When the following year contains 29 Feb (purchases from 2027-03-01 to 2028-03-01), the expiry lands one day early instead of on the same calendar day next year.",
     "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/4",
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKcxNB3xf2QhHOD8JEG"
   },
   {
@@ -81,6 +87,7 @@
     "cause": "The test uses a hard-coded visit at 2026-12-01T18:00:00Z and compares it with the real clock (new Date()). The 90-day window ends at 2027-03-01T18:00:00Z, after which the visit is no longer recent and the count drops to 0. The product code in src/visits.js is correct.",
     "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/2",
     "mergedAt": "2026-12-22T08:09:00Z",
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKcxN_hGl5p6JeAgS0s"
   },
   {
@@ -93,6 +100,7 @@
     "cause": "The test fixture hard-codes validUntil as 2027-03-14T09:30:00Z, and the test compares it with the real current time, so it fails once the clock reaches that instant. The product code is correct, since validity is exclusive of the end instant.",
     "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/3",
     "mergedAt": "2026-12-22T08:09:21Z",
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKczTWsGtWkGDwQv1dW"
   },
   {
@@ -105,6 +113,7 @@
     "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but on UK clock-change days (2027-03-28 and 2027-10-31) a local day is 23 or 25 hours, so the London hour shifts by one. The product code must add a calendar day in the target zone instead of a fixed 24 hours.",
     "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/6",
     "mergedAt": "2026-12-22T10:45:27Z",
+    "bugStillInProduct": true,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKdU9cvuj4vxd8nL941"
   },
   {
@@ -117,6 +126,7 @@
     "cause": null,
     "pullRequest": null,
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": null
   },
   {
@@ -129,6 +139,7 @@
     "cause": "The ticketRow fixture hard-codes expiresAt to 2027-08-05T00:00:00.000Z (and the seeded web session uses the same date). Once the clock reaches that instant the ticket is expired, so every login returns 401 and the auth helper tests fail the same way.",
     "pullRequest": "https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2",
     "mergedAt": "2026-12-22T08:55:03Z",
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-harmonic-beacon-webapp&open=AaKcoDB8FasSVWSF-HMn"
   },
   {
@@ -141,6 +152,7 @@
     "cause": "sameTimeTomorrow adds a fixed 24 hours to the timestamp, but a local day is 23 or 25 hours on UK clock-change days. From 2027-10-30T01:00Z, when the next 24 hours cross the UK DST end, tomorrow's class lands one local hour off.",
     "pullRequest": null,
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": null
   },
   {
@@ -153,6 +165,7 @@
     "cause": "weekCode prefixes the calendar year (getUTCFullYear) to an ISO week number. On 2028-01-01 the date still belongs to ISO week 52 of 2027, so it is coded 2028-W52 and sorts after 2028-W01 for the next week. It should use the ISO week-year, i.e. the year of the Thursday of that week.",
     "pullRequest": "https://github.com/ayushgade06/pd-gym-pass-2/pull/5",
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": "https://sonarcloud.io/project/issues?id=ayushgade06_pd-gym-pass-2&open=AaKc13AM0lCNgSXoKKzi"
   },
   {
@@ -165,6 +178,7 @@
     "cause": null,
     "pullRequest": null,
     "mergedAt": null,
+    "bugStillInProduct": false,
     "sonarIssue": null
   }
 ]
