@@ -14,25 +14,25 @@ One real example from this repository's first runs: [harmonic-beacon-webapp](htt
 
 One shift, `s-20261222-065212`: Tuesday 22 December 2026, 12:22 to 22:22 IST. Three targets, 740 dates each, no database left over from an earlier run. It ended by itself. These numbers come from the crew's ledger and log, checked again afterwards against GitHub:
 
-| | |
-| --- | --- |
-| Days decided | **2,220 of 2,220**, 0 void |
-| Longest stretch with nobody touching it | **6.28 hours**, 12:22 to 18:38 IST |
-| Plug test, on film | window closed at 18:43:22, same command again at 18:44:23: `back on. 1,433 days kept, 0 repeated, 2 interrupted days run again` |
-| Probes run twice | **0** of 2,703 |
-| Time bombs confirmed to the second | **10**: 3 in real projects, 7 that we planted in `gym-pass` |
-| Suspects dismissed | 4 (3 flaky tests, 1 instant that moved with the start time) |
-| Fixes merged on the mirrors | **6**: all 3 real bombs and 3 planted ones. **5 are proper fixes, 1 is not**: see below |
-| Left for a person | 4 planted ones: 3 fixes that change product code, 1 with no safe automatic fix |
-| Fix tries turned down | 4 of 13: 2 by the time gate, 2 by SonarQube |
+|                                         |                                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Days decided                            | **2,220 of 2,220**, 0 void                                                                                                      |
+| Longest stretch with nobody touching it | **6.28 hours**, 12:22 to 18:38 IST                                                                                              |
+| Plug test, on film                      | window closed at 18:43:22, same command again at 18:44:23: `back on. 1,433 days kept, 0 repeated, 2 interrupted days run again` |
+| Probes run twice                        | **0** of 2,703                                                                                                                  |
+| Time bombs confirmed to the second      | **10**: 3 in real projects, 7 that we planted in `gym-pass`                                                                     |
+| Suspects dismissed                      | 4 (3 flaky tests, 1 instant that moved with the start time)                                                                     |
+| Fixes merged on the mirrors             | **6**: all 3 real bombs and 3 planted ones. **5 are proper fixes, 1 is not**: see below                                         |
+| Left for a person                       | 4 planted ones: 3 fixes that change product code, 1 with no safe automatic fix                                                  |
+| Fix tries turned down                   | 4 of 13: 2 by the time gate, 2 by SonarQube                                                                                     |
 
 The three real bombs, all found, fixed and merged by the crew alone:
 
-| Project | Breaks at (UTC) | Tests | Fix |
-| --- | --- | --- | --- |
-| harmonic-beacon-webapp | 2027-01-01 00:00:00 | 16 | [pull request #1](https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/1), first try |
-| project-room | 2027-01-01 00:00:00 | 4 | [pull request #1](https://github.com/ayushgade06/pd-project-room-2/pull/1), second try |
-| harmonic-beacon-webapp | 2027-08-05 00:00:00 | 13 | [pull request #2](https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2), second try: the time gate saw try 1 still fail 100 years ahead |
+| Project                | Breaks at (UTC)     | Tests | Fix                                                                                                                                                |
+| ---------------------- | ------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| harmonic-beacon-webapp | 2027-01-01 00:00:00 | 16    | [pull request #1](https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/1), first try                                                      |
+| project-room           | 2027-01-01 00:00:00 | 4     | [pull request #1](https://github.com/ayushgade06/pd-project-room-2/pull/1), second try                                                             |
+| harmonic-beacon-webapp | 2027-08-05 00:00:00 | 13    | [pull request #2](https://github.com/ayushgade06/pd-harmonic-beacon-webapp/pull/2), second try: the time gate saw try 1 still fail 100 years ahead |
 
 ### What went wrong that night
 
@@ -46,13 +46,13 @@ The plug test was done by a script that Claude Code started at our request: it c
 
 ## Judging criteria and where the proof is
 
-| Criterion | Evidence |
-| --- | --- |
-| Tirion and SonarQube (25) | [Quality gate on `main`](https://sonarcloud.io/project/overview?id=ayushgade06_postdated). [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md) names every Tirion session and the SonarQube findings it fixed (S2871, S5443, S4335, S5850, S8786). The night's 13 Tirion runs: [`runs/s-20261222-065212/tirion/`](runs/s-20261222-065212/tirion) |
-| Omega (25) | Work queues in [`src/queue.ts`](src/queue.ts), daily schedule in [`src/nightly.ts`](src/nightly.ts), model agents in [`src/agents.ts`](src/agents.ts), the supervisor that runs Tirion in [`src/fixer.ts`](src/fixer.ts). Every agent step of the night: [`trace.json`](runs/s-20261222-065212/trace.json) |
-| Both together (20) | [project-room #1](https://github.com/ayushgade06/pd-project-room-2/pull/1): Omega's crew pinned the second and filed it in SonarQube, Tirion wrote the fix, the gate turned down try 1, Tirion tried again, the gate passed and the crew merged. The gate objected to the time-bomb issue the crew had filed itself, so this shows the loop working, not SonarQube catching a bad fix |
-| Would a real team leave this running? (20) | [`night-shift.log`](runs/s-20261222-065212/night-shift.log): 6.28 hours untouched, a hard stop, 0 repeated, every day decided. Product code was never merged without a person, and the section above says what failed |
-| Demo video (10) | Link added with the submission |
+| Criterion                                  | Evidence                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tirion and SonarQube (25)                  | [Quality gate on `main`](https://sonarcloud.io/project/overview?id=ayushgade06_postdated). [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md) names every Tirion session and the SonarQube findings it fixed (S2871, S5443, S4335, S5850, S8786). The night's 13 Tirion runs: [`runs/s-20261222-065212/tirion/`](runs/s-20261222-065212/tirion)                                                 |
+| Omega (25)                                 | Work queues in [`src/queue.ts`](src/queue.ts), daily schedule in [`src/nightly.ts`](src/nightly.ts), model agents in [`src/agents.ts`](src/agents.ts), the supervisor that runs Tirion in [`src/fixer.ts`](src/fixer.ts). Every agent step of the night: [`trace.json`](runs/s-20261222-065212/trace.json)                                                                            |
+| Both together (20)                         | [project-room #1](https://github.com/ayushgade06/pd-project-room-2/pull/1): Omega's crew pinned the second and filed it in SonarQube, Tirion wrote the fix, the gate turned down try 1, Tirion tried again, the gate passed and the crew merged. The gate objected to the time-bomb issue the crew had filed itself, so this shows the loop working, not SonarQube catching a bad fix |
+| Would a real team leave this running? (20) | [`night-shift.log`](runs/s-20261222-065212/night-shift.log): 6.28 hours untouched, a hard stop, 0 repeated, every day decided. Product code was never merged without a person, and the section above says what failed                                                                                                                                                                 |
+| Demo video (10)                            | Link added with the submission                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Where to find everything
 
@@ -61,9 +61,9 @@ The plug test was done by a script that Claude Code started at our request: it c
 | Public repository      | this one, Apache-2.0                                                                                                                                                                                 |
 | SonarQube quality gate | [sonarcloud.io: ayushgade06_postdated](https://sonarcloud.io/project/overview?id=ayushgade06_postdated) (checked on every pull request)                                                              |
 | Agents on Omega        | [`src/queue.ts`](src/queue.ts), [`src/crew.ts`](src/crew.ts), [`src/nightly.ts`](src/nightly.ts), [`src/agents.ts`](src/agents.ts), [`src/fixer.ts`](src/fixer.ts), [`src/report.ts`](src/report.ts) |
-| Six-hour log           | [`runs/s-20261222-065212/night-shift.log`](runs/s-20261222-065212/night-shift.log) (readable) and [`log.jsonl`](runs/s-20261222-065212/log.jsonl) (every event)                                                                                        |
+| Six-hour log           | [`runs/s-20261222-065212/night-shift.log`](runs/s-20261222-065212/night-shift.log) (readable) and [`log.jsonl`](runs/s-20261222-065212/log.jsonl) (every event)                                      |
 | Plug test              | the **Proof** page, and "Pull the plug yourself" below                                                                                                                                               |
-| Morning report         | **The Postdate** page, and [`runs/s-20261222-065212/report.md`](runs/s-20261222-065212/report.md). Written by the crew itself at 20:52 IST, the time we set for this run                                                |
+| Morning report         | **The Postdate** page, and [`runs/s-20261222-065212/report.md`](runs/s-20261222-065212/report.md). Written by the crew itself at 20:52 IST, the time we set for this run                             |
 | Build evidence         | [`docs/BUILD_LOG.md`](docs/BUILD_LOG.md): every Tirion session and every SonarQube finding                                                                                                           |
 
 ## How it works

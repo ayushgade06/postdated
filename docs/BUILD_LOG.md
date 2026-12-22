@@ -47,21 +47,21 @@ One line per notable step: date, what was done, notes.
 
 ## The official run (added by Claude Code, from the crew's ledger and log)
 
-| | |
-| --- | --- |
-| Shift | `s-20261222-065212`, 740 days × 3 targets = 2,220 project-days, 2 workers, a new ledger and new mirrors |
-| Start and end | Tue 22 Dec 2026, 12:22:12 to 22:22:14 IST, ended by itself |
-| Days | 2,220 decided (2,179 failing), 0 void. 63 of them were answered by a probe the bisector or the gate had already run that night |
-| Probes | 2,703 started for the sweep and for pinning (2,701 finished, 2 interrupted), and 583 finished for the time gate |
-| Repeated | 0 |
-| Restarts | 1: the plug test, 18:43:22 to 18:44:23 IST, filmed in one take |
-| Longest quiet stretch | 6.28 h, 12:22 to 18:38 IST |
-| Bombs | 10 confirmed (3 real, 7 planted), 4 suspects dismissed |
-| Fix tries | 13 Tirion runs. 4 rejections: 2 by the time gate (G3, G4), 2 by SonarQube |
-| Merged | 6, each checked on GitHub (merge commit on the mirror's `main`): harmonic-beacon `bc6f389` (PR #1) and `bbfdc2d` (PR #2), project-room `bf1d0cd` (PR #1), gym-pass `b9a91d1` (PR #2), `bdeb118` (PR #3) and `b4e873c` (PR #6). The last one does not fix the bug, see below |
-| Left for a person | 3, product code: gym-pass `bdfb953` (PR #1), `bc67cf6` (PR #4), `bf080ac` (PR #5) |
-| Parked | 1: gym-pass `b0fbb21`, time zone in product code, no safe automatic fix |
-| Models | 10 Detective calls, $0.12; 1 Editor call, $0.01 |
+|                       |                                                                                                                                                                                                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shift                 | `s-20261222-065212`, 740 days × 3 targets = 2,220 project-days, 2 workers, a new ledger and new mirrors                                                                                                                                                                     |
+| Start and end         | Tue 22 Dec 2026, 12:22:12 to 22:22:14 IST, ended by itself                                                                                                                                                                                                                  |
+| Days                  | 2,220 decided (2,179 failing), 0 void. 63 of them were answered by a probe the bisector or the gate had already run that night                                                                                                                                              |
+| Probes                | 2,703 started for the sweep and for pinning (2,701 finished, 2 interrupted), and 583 finished for the time gate                                                                                                                                                             |
+| Repeated              | 0                                                                                                                                                                                                                                                                           |
+| Restarts              | 1: the plug test, 18:43:22 to 18:44:23 IST, filmed in one take                                                                                                                                                                                                              |
+| Longest quiet stretch | 6.28 h, 12:22 to 18:38 IST                                                                                                                                                                                                                                                  |
+| Bombs                 | 10 confirmed (3 real, 7 planted), 4 suspects dismissed                                                                                                                                                                                                                      |
+| Fix tries             | 13 Tirion runs. 4 rejections: 2 by the time gate (G3, G4), 2 by SonarQube                                                                                                                                                                                                   |
+| Merged                | 6, each checked on GitHub (merge commit on the mirror's `main`): harmonic-beacon `bc6f389` (PR #1) and `bbfdc2d` (PR #2), project-room `bf1d0cd` (PR #1), gym-pass `b9a91d1` (PR #2), `bdeb118` (PR #3) and `b4e873c` (PR #6). The last one does not fix the bug, see below |
+| Left for a person     | 3, product code: gym-pass `bdfb953` (PR #1), `bc67cf6` (PR #4), `bf080ac` (PR #5)                                                                                                                                                                                           |
+| Parked                | 1: gym-pass `b0fbb21`, time zone in product code, no safe automatic fix                                                                                                                                                                                                     |
+| Models                | 10 Detective calls, $0.12; 1 Editor call, $0.01                                                                                                                                                                                                                             |
 
 Notes, all times IST:
 
@@ -76,22 +76,22 @@ Notes, all times IST:
 
 This night is not the entry's evidence and its folder is not in the repository. It is described here because it happened, and because pull requests #11 to #13 exist to fix what it showed.
 
-| | |
-| --- | --- |
-| Shift | `s-20261221-095335`, 740 days × 3 targets = 2,220 project-days, 2 workers |
-| Start and end | Mon 21 Dec 2026 15:23:35 IST to Tue 22 Dec 01:23:41 IST, ended by itself |
-| Days | 1,934 decided (1,887 failing), 1 void (harmonic-beacon 2028-03-06, two timeouts), 285 never decided |
-| Probes | 2,338 started for the sweep and for pinning (2,336 finished, 2 interrupted), and 513 for the time gate |
-| Repeated | 0 |
-| Restarts | 1: the plug test, 22:09 to 22:26 IST |
-| Longest quiet stretch | 6.54 h, 15:35 to 22:07 IST |
-| Bombs | 9 confirmed (3 real, 6 planted), 8 suspects dismissed |
-| Fix tries | 12 Tirion runs. 6 rejections: 5 by the time gate, 1 by SonarQube |
-| Merged | 2: project-room `bf1d0cd` (PR #2), gym-pass `b9a91d1` (PR #5). The log says 3, see below |
-| Left for a person | 2, product code: gym-pass `bdfb953` (PR #4), `bc67cf6` (PR #6) |
-| Parked | 3: harmonic-beacon `bbfdc2d` after 3 tries; gym-pass `b4e873c` and `b0fbb21`, time zone in product code |
-| Unfinished | 1: harmonic-beacon `bc6f389` |
-| Detective | 9 model calls, $0.12 |
+|                       |                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| Shift                 | `s-20261221-095335`, 740 days × 3 targets = 2,220 project-days, 2 workers                               |
+| Start and end         | Mon 21 Dec 2026 15:23:35 IST to Tue 22 Dec 01:23:41 IST, ended by itself                                |
+| Days                  | 1,934 decided (1,887 failing), 1 void (harmonic-beacon 2028-03-06, two timeouts), 285 never decided     |
+| Probes                | 2,338 started for the sweep and for pinning (2,336 finished, 2 interrupted), and 513 for the time gate  |
+| Repeated              | 0                                                                                                       |
+| Restarts              | 1: the plug test, 22:09 to 22:26 IST                                                                    |
+| Longest quiet stretch | 6.54 h, 15:35 to 22:07 IST                                                                              |
+| Bombs                 | 9 confirmed (3 real, 6 planted), 8 suspects dismissed                                                   |
+| Fix tries             | 12 Tirion runs. 6 rejections: 5 by the time gate, 1 by SonarQube                                        |
+| Merged                | 2: project-room `bf1d0cd` (PR #2), gym-pass `b9a91d1` (PR #5). The log says 3, see below                |
+| Left for a person     | 2, product code: gym-pass `bdfb953` (PR #4), `bc67cf6` (PR #6)                                          |
+| Parked                | 3: harmonic-beacon `bbfdc2d` after 3 tries; gym-pass `b4e873c` and `b0fbb21`, time zone in product code |
+| Unfinished            | 1: harmonic-beacon `bc6f389`                                                                            |
+| Detective             | 9 model calls, $0.12                                                                                    |
 
 Notes, all times IST:
 
@@ -105,27 +105,27 @@ Notes, all times IST:
 
 ## Tirion sessions (added by Claude Code, from Tirion's own result files)
 
-| Step                                    | Tirion session          | Time             | Model           | Tirion's usage estimate |
-| --------------------------------------- | ----------------------- | ---------------- | --------------- | ----------------------- |
-| M1 skeleton                             | `sess_aa8722d32d5ba6ca` | 12m 05s          | claude-opus-5-5 | $1.45                   |
-| M1 fix-up                               | `sess_97fcab9febaab031` | 2m 09s           | claude-opus-5-5 | $0.37                   |
-| M1 SonarQube S2871 fix                  | `sess_95f7e7edbf20e0c9` | –                | claude-opus-5-5 | –                       |
-| M2 probe (stream dropped, then resumed) | `sess_6d81b6b4d3044207` | 5m 37s + 22m 19s | claude-opus-5-5 | $1.06 + $4.24           |
-| M2 SonarQube S5443 fix                  | `sess_2e643d7ec359b07c` | 4m 21s           | claude-opus-5-5 | $0.63                   |
-| M3 durable night                        | `sess_0ca7f0adc3196fb9` | 43m 38s          | claude-opus-5-5 | $9.23                   |
-| M3 SonarQube S4335 fix                  | `sess_c6108211d9dde05c` | 5m 04s           | claude-haiku-5-5 | $0.09                  |
-| M4 bisect (stopped early, twice)        | `sess_c49e7cd304848ae7` | –                | –               | –                       |
-| M4 crash test fix                       | `sess_8bef9d4d72d04cca` | 25m 24s          | claude-opus-5-5 | $2.13                   |
-| M5 Detective and fixer                  | `sess_fa4dbe7c900b7d1e` | 37m 25s          | claude-opus-5-5 | $12.59                  |
-| M5 SonarQube S5850, S8786 fix (resumed) | `sess_737a0fb9a0483d65` | 3m 25s + 5m 07s  | claude-opus-5-5 | $0.47 + $0.60           |
-| M6 gate (stopped early, then resumed)   | `sess_9b8b4a87185ce141` | – + 32m 11s      | claude-opus-5-5 | – + $6.04               |
-| M7 Year Map and report                  | `sess_04098fec7604e4db` | 1h 20m           | claude-opus-5-5 | $14.54                  |
-| M7 review fixes                         | `sess_ed50eb3cd7963ffc` | 45m 24s          | claude-opus-5-5 | $9.57                   |
-| Doctor fix                              | `sess_b48a6b32d317e632` | 3m 15s           | claude-opus-5-5 | $0.28                   |
-| Gate fix for `[id]` paths (PR #10)      | `sess_1abb21527afa5a7b` | 34m 26s          | claude-opus-5-5 | $6.07                   |
-| Locks, flaky gates, false merges (PR #13) | `sess_89cc584d212d16a4` | –              | claude-opus-5-5 | $9.70                   |
-| Report fixes (PR #11, resumed)          | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5 | $9.50                    |
-| Mirror names in a test (PR #12)         | `sess_60ac803d16e21426` | –                | claude-opus-5-5 | $0.18                   |
-| Product-bug merge rule (PR #14)        | `sess_dc60647b7d52a3f8` | 52m              | claude-opus-5-5 | $2.14                   |
+| Step                                      | Tirion session          | Time             | Model            | Tirion's usage estimate |
+| ----------------------------------------- | ----------------------- | ---------------- | ---------------- | ----------------------- |
+| M1 skeleton                               | `sess_aa8722d32d5ba6ca` | 12m 05s          | claude-opus-5-5  | $1.45                   |
+| M1 fix-up                                 | `sess_97fcab9febaab031` | 2m 09s           | claude-opus-5-5  | $0.37                   |
+| M1 SonarQube S2871 fix                    | `sess_95f7e7edbf20e0c9` | –                | claude-opus-5-5  | –                       |
+| M2 probe (stream dropped, then resumed)   | `sess_6d81b6b4d3044207` | 5m 37s + 22m 19s | claude-opus-5-5  | $1.06 + $4.24           |
+| M2 SonarQube S5443 fix                    | `sess_2e643d7ec359b07c` | 4m 21s           | claude-opus-5-5  | $0.63                   |
+| M3 durable night                          | `sess_0ca7f0adc3196fb9` | 43m 38s          | claude-opus-5-5  | $9.23                   |
+| M3 SonarQube S4335 fix                    | `sess_c6108211d9dde05c` | 5m 04s           | claude-haiku-5-5 | $0.09                   |
+| M4 bisect (stopped early, twice)          | `sess_c49e7cd304848ae7` | –                | –                | –                       |
+| M4 crash test fix                         | `sess_8bef9d4d72d04cca` | 25m 24s          | claude-opus-5-5  | $2.13                   |
+| M5 Detective and fixer                    | `sess_fa4dbe7c900b7d1e` | 37m 25s          | claude-opus-5-5  | $12.59                  |
+| M5 SonarQube S5850, S8786 fix (resumed)   | `sess_737a0fb9a0483d65` | 3m 25s + 5m 07s  | claude-opus-5-5  | $0.47 + $0.60           |
+| M6 gate (stopped early, then resumed)     | `sess_9b8b4a87185ce141` | – + 32m 11s      | claude-opus-5-5  | – + $6.04               |
+| M7 Year Map and report                    | `sess_04098fec7604e4db` | 1h 20m           | claude-opus-5-5  | $14.54                  |
+| M7 review fixes                           | `sess_ed50eb3cd7963ffc` | 45m 24s          | claude-opus-5-5  | $9.57                   |
+| Doctor fix                                | `sess_b48a6b32d317e632` | 3m 15s           | claude-opus-5-5  | $0.28                   |
+| Gate fix for `[id]` paths (PR #10)        | `sess_1abb21527afa5a7b` | 34m 26s          | claude-opus-5-5  | $6.07                   |
+| Locks, flaky gates, false merges (PR #13) | `sess_89cc584d212d16a4` | –                | claude-opus-5-5  | $9.70                   |
+| Report fixes (PR #11, resumed)            | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5  | $9.50                   |
+| Mirror names in a test (PR #12)           | `sess_60ac803d16e21426` | –                | claude-opus-5-5  | $0.18                   |
+| Product-bug merge rule (PR #14)           | `sess_dc60647b7d52a3f8` | 52m              | claude-opus-5-5  | $2.14                   |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.
