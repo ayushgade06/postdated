@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -14,6 +14,7 @@ import {
   ownGateFailures,
   shortReason,
 } from "../src/gatekeeper.js";
+import { indexLocks, STALE_LOCK_MS } from "../src/gitlock.js";
 import { type BombRow, openLedger } from "../src/ledger.js";
 import { realSpawn } from "../src/probe.js";
 import type { SonarClient } from "../src/sonar.js";
@@ -46,7 +47,16 @@ const FINDING = {
 
 type Mode = "test" | "product" | "delete";
 
-function tirion(mode: Mode, tasks: string[]): Supervised {
+/** Leaves the worktree's index locked, as a Tirion run did on 21 December 2026. */
+function leaveLock(worktree: string, ageMs: number): string {
+  const lock = indexLocks(worktree)[0] as string;
+  writeFileSync(lock, "");
+  const at = new Date(Date.now() - ageMs);
+  utimesSync(lock, at, at);
+  return lock;
+}
+
+function tirion(mode: Mode, tasks: string[], after: (worktree: string) => void = () => {}): Supervised {
   return {
     run: async ({ task, args, worktree }) => {
       tasks.push(task);
@@ -60,6 +70,7 @@ function tirion(mode: Mode, tasks: string[]): Supervised {
         args[args.indexOf("--result-file") + 1] as string,
         JSON.stringify({ effective_restrictions: { deny_patterns: [...DENIED_TOOLS], unmatched_deny: [] } }),
       );
+      after(worktree);
       return { status: "succeeded", exitCode: 0, stdout: "", stderr: "", sessionId: "omega-1" };
     },
     dispose: () => {},
@@ -74,7 +85,10 @@ const sonar: SonarClient = {
   },
 };
 
-function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number; dockerStderr?: string } = {}) {
+function gateWorld(
+  mode: Mode,
+  o: { tries?: number; dockerBuild?: number; dockerStderr?: string; afterTirion?: (worktree: string) => void } = {},
+) {
   const tasks: string[] = [];
   const gh = fakeGh(REPO);
   let mirror = "";
@@ -108,7 +122,7 @@ function gateWorld(mode: Mode, o: { tries?: number; dockerBuild?: number; docker
       now: () => Date.parse("2026-12-21T00:00:00Z"),
       randomId: () => `m${++n}`,
     },
-    openTirion: async () => tirion(mode, tasks),
+    openTirion: async () => tirion(mode, tasks, o.afterTirion),
     env: {},
     url: () => mirror,
     gating: { sonar },
@@ -242,6 +256,46 @@ describe("the gatekeeper in the crew chain", () => {
     expect(lines).toEqual(
       expect.arrayContaining([expect.stringMatching(new RegExp(`^gatekeeper   ${b}: the gate could not run 3 times`))]),
     );
+  }, 120_000);
+
+  it("removes a stale git lock a Tirion run left behind, says so, and runs the gate", async () => {
+    let lock = "";
+    const g = gateWorld("test", {
+      afterTirion: (tree) => {
+        lock = leaveLock(tree, STALE_LOCK_MS + 60_000);
+      },
+    });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
+    expect(g.w.ledger.getBomb(b)?.status).toBe("merged");
+    expect(existsSync(lock)).toBe(false);
+    expect(logLines(g.w.nightLog(id))).toContain(`fixer        removed a git lock left behind on ${b}: ${lock}`);
+    const events = g.w.ledger.db.prepare("SELECT data_json FROM events WHERE kind = 'git.unlock'").all() as {
+      data_json: string;
+    }[];
+    expect(events.map((e) => JSON.parse(e.data_json))).toEqual([{ targetId: "gym", bombId: b, path: lock }]);
+  }, 120_000);
+
+  it("holds a lock that stays against its bomb: needs_human after 3, never a night-wide stop", async () => {
+    // Dated ahead, so it stays fresh for the whole test, as the lock of a live git would.
+    const g = gateWorld("test", { afterTirion: (tree) => void leaveLock(tree, -3_600_000) });
+    const outcome = await g.w.shift({ days: 14, targets: ["gym"], workers: 1 });
+    const id = outcome.shiftId as string;
+    const b = g.w.ledger.bombsOfShift(id)[0]?.id as string;
+    const bomb = g.w.ledger.getBomb(b);
+    expect(bomb?.status).toBe("needs_human");
+    expect(bomb?.dismiss_reason).toMatch(
+      /^the gate could not run 3 times because of its locked worktree: git reset failed: .*index\.lock': File exists/,
+    );
+    const kinds = (
+      g.w.ledger.db.prepare("SELECT kind FROM events WHERE kind LIKE 'gate.%' OR kind = 'merge.stopped'").all() as {
+        kind: string;
+      }[]
+    ).map((e) => e.kind);
+    expect(kinds.filter((k) => k === "gate.fix_broken")).toHaveLength(3);
+    expect(kinds).not.toContain("gate.broken");
+    expect(kinds).not.toContain("merge.stopped");
   }, 120_000);
 
   it("retries a gate broken outside the bomb with a back-off, and one bomb alone never stops the night", async () => {

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDays, DEFAULT_WINDOW_DAYS } from "./calendar.js";
-import { type ChainServices, failuresOf, findingOf, findingText, fixKey, type StepLease } from "./chain.js";
+import { type ChainServices, failuresOf, findingOf, findingText, fixKey, lockNote, type StepLease } from "./chain.js";
 import type { Target } from "./config.js";
 import { mirrorUrl, prepareWorktree, resetWorktree } from "./fixer.js";
 import {
@@ -15,6 +15,7 @@ import {
   pushTry,
   viewPull,
 } from "./forge.js";
+import { GitLockError, isLockFailure, tryGit } from "./gitlock.js";
 import type { AttemptRow, BombRow, GateRow } from "./ledger.js";
 import { plural } from "./nightlog.js";
 import type { ProbeRequest, ProbeResult } from "./probe.js";
@@ -80,16 +81,27 @@ export function shiftWindow(s: ChainServices, shiftId: string): { from: string; 
   return { from, to: addDays(from, days - 1) };
 }
 
+/** Who a gate that could not run is held against; a locked worktree is its own bomb's problem. */
+function blameOf(error: unknown): GateBlame {
+  if (error instanceof GateBroken) return error.blame;
+  return error instanceof GitLockError ? "bomb" : "outside";
+}
+
 /** The bomb's worktree, fetched and holding exactly the try's patch on top of the mirror's `main`. */
 async function worktreeWithTry(s: ChainServices, target: Target, bomb: BombRow, attempt: AttemptRow): Promise<string> {
-  const tree = await prepareWorktree(s.run, {
-    workDir: s.workDir,
-    targetId: target.id,
-    bombId: bomb.id,
-    url: (s.url ?? mirrorUrl)(target.mirrorRepo as string),
-  });
-  await resetWorktree(s.run, tree);
-  const applied = await s.run("git", ["-C", tree, "apply", "--whitespace=nowarn", attempt.diff_path as string]);
+  const onLock = lockNote(s, "gatekeeper", { targetId: target.id, bombId: bomb.id });
+  const tree = await prepareWorktree(
+    s.run,
+    {
+      workDir: s.workDir,
+      targetId: target.id,
+      bombId: bomb.id,
+      url: (s.url ?? mirrorUrl)(target.mirrorRepo as string),
+    },
+    onLock,
+  );
+  await resetWorktree(s.run, tree, onLock);
+  const applied = await tryGit(s.run, tree, ["apply", "--whitespace=nowarn", attempt.diff_path as string], onLock);
   if (applied.code !== 0)
     throw new GateBroken(`the try's patch no longer applies: ${applied.stderr.trim().split("\n")[0]}`, "bomb");
   return tree;
@@ -218,7 +230,7 @@ export async function gateTry(s: ChainServices, bomb: BombRow, attempt: AttemptR
     return { kind: "passed" };
   } catch (error) {
     const reason = (error as Error).message;
-    const blame: GateBlame = error instanceof GateBroken ? error.blame : "outside";
+    const blame = blameOf(error);
     noteGateMachinery(s, bomb, { reason, blame });
     return { kind: "broken", reason, blame };
   }
@@ -294,12 +306,12 @@ export async function publishTry(
   const target = targetOf(s, bomb);
   const repo = target.mirrorRepo;
   if (!repo) throw new Error(`${target.id} has no mirrorRepo`);
-  const tree = await prepareWorktree(s.run, {
-    workDir: s.workDir,
-    targetId: target.id,
-    bombId: bomb.id,
-    url: (s.url ?? mirrorUrl)(repo),
-  });
+  const onLock = lockNote(s, "gatekeeper", { targetId: target.id, bombId: bomb.id });
+  const tree = await prepareWorktree(
+    s.run,
+    { workDir: s.workDir, targetId: target.id, bombId: bomb.id, url: (s.url ?? mirrorUrl)(repo) },
+    onLock,
+  );
   const finding = findingOf(bomb);
   const { sha } = await pushTry({
     run: s.run,
@@ -478,15 +490,16 @@ async function gateStep(s: ChainServices, p: Step<"gate">, l: StepLease): Promis
   const out = await gateTry(s, bomb, attempt);
   if (out.kind === "broken") {
     const own = out.blame === "bomb" ? ownGateFailures(s, bomb.id) : 0;
+    const cause = isLockFailure(out.reason) ? "its locked worktree" : "its fix";
     if (own >= GATE_BROKEN_LIMIT) {
-      const reason = `the gate could not run ${plural(own, "time")} because of its fix: ${out.reason}`;
+      const reason = `the gate could not run ${plural(own, "time")} because of ${cause}: ${out.reason}`;
       s.ledger.updateBomb(bomb.id, { status: "needs_human", dismiss_reason: reason.slice(0, 1_000) }, at(s));
       s.say("gatekeeper", `${bomb.id}: ${reason}; left for a person`, "bomb.needs_human", { bombId: bomb.id });
       l.crew.complete(l.leaseId, { needsHuman: true });
       return "needs human";
     }
     const waitMs = gateRetryMs(s, bomb.id);
-    const whose = out.blame === "bomb" ? `its fix, ${own} of ${GATE_BROKEN_LIMIT}` : "outside the bomb";
+    const whose = out.blame === "bomb" ? `${cause}, ${own} of ${GATE_BROKEN_LIMIT}` : "outside the bomb";
     s.say(
       "gatekeeper",
       `${bomb.id} try ${p.try}: the gate could not run (${whose}: ${out.reason}); tried again in ${waitMs / 60_000} minutes`,
