@@ -182,7 +182,8 @@ export function tonightNumbers(shift, bombs, days = []) {
     confirmed: shift.bombsConfirmed ?? real.length,
     fixed: bombs.filter((b) => b.status === "merged").length,
     falseAlarm: days.filter((d) => d.state === "false_alarm").length,
-    needsYou: bombs.filter((b) => b.status === "needs_human" || b.status === "parked").length,
+    // Counted by the API with the report's own rule.
+    needsYou: shift.needsYou ?? 0,
   };
 }
 
@@ -930,6 +931,24 @@ async function renderReport() {
         ),
       )
     : h("p", {}, "Nothing needs you.");
+  const working = f.inProgress?.length
+    ? [
+        h("p", {}, "Still being worked on by the crew, nothing to do yet:"),
+        h(
+          "ul",
+          { class: "needs-list" },
+          f.inProgress.map((b) =>
+            h(
+              "li",
+              { class: "needs-item" },
+              h("strong", {}, bombLink(b.bombId)),
+              ` · ${b.target} · `,
+              h("span", { class: "nowrap" }, b.breakUtc),
+            ),
+          ),
+        ),
+      ]
+    : [];
   const corrections = f.corrections.length
     ? h(
         "ul",
@@ -955,7 +974,7 @@ async function renderReport() {
         "div",
         { class: "columns" },
         section("Fixed overnight", fixed),
-        section("Needs you", needs),
+        section("Needs you", needs, ...working),
         section("Corrections", corrections),
         section("The numbers", h("p", { class: "numbers" }, numbersText(f)), h("p", { class: "byline" }, r.writerNote)),
       ),

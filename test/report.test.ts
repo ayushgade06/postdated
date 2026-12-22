@@ -29,6 +29,7 @@ import {
   reportMarkdown,
   runEditor,
   savedReport,
+  shortGateReason,
   templateText,
   unknownNumber,
   weatherLine,
@@ -69,6 +70,22 @@ function editorDeps(turns: Parameters<typeof scriptedModel>[0]["turns"]) {
     provider,
     deps: { env: {}, provider, now: () => Date.parse("2026-12-28T07:00:00Z"), randomId: () => `e${++n}` },
   };
+}
+
+/** The renew bomb left in `fixing`: its one try reached a gate that could not run, `times` times. */
+function breakGate(f: Fixture, times: number) {
+  f.ledger.updateBomb(f.ids.renew, { status: "fixing" }, "2026-12-28T04:00:00.000Z");
+  for (let i = 0; i < times; i++) {
+    f.ledger.addEvent({
+      shiftId: SHIFT,
+      at: `2026-12-28T05:0${i}:00.000Z`,
+      level: "error",
+      kind: "gate.broken",
+      targetId: "gym",
+      bombId: f.ids.renew,
+      message: `gate of ${f.ids.renew} could not run: git reset failed: Unable to create 'C:/Users/A B/.git/index.lock': File exists.`,
+    });
+  }
 }
 
 /** A shift of 3 days on one target, every day passing. */
@@ -224,6 +241,31 @@ describe("reportFacts", () => {
     expect(facts.merged.map((m) => m.bombId)).toEqual([f.ids.merged]);
     expect(facts.bombs).toEqual({ merged: 1 });
     expect(templateText(facts).headline).toBe("gym would have failed on 14 March 2027. Fixed overnight.");
+  });
+
+  it("puts an unfinished bomb under Needs you once the shift has ended, with why, and with the crew before", () => {
+    const f = fixture();
+    breakGate(f, 6);
+    const facts = reportFacts(f.ledger, SHIFT, MODEL);
+    expect(facts.needsYou.find((x) => x.bombId === f.ids.renew)).toMatchObject({
+      status: "fixing",
+      nextStep: `Still unfinished when the shift ended: the time gate could not run, 6 times (git reset failed: Unable to create 'index.lock': File exists). Run postdated ship --bomb ${f.ids.renew} to take it on.`,
+    });
+    expect(facts.inProgress).toEqual([]);
+    const skipped = { kind: "skipped", reason: "x" } as const;
+    expect(reportMarkdown(buildReport(facts, skipped, "t"))).not.toContain("Still being worked on");
+
+    f.ledger.updateShift(SHIFT, { status: "running" });
+    const live = reportFacts(f.ledger, SHIFT, MODEL);
+    expect(live.needsYou.map((x) => x.bombId)).toEqual([f.ids.parked]);
+    expect(live.inProgress.map((x) => x.bombId)).toEqual([f.ids.renew]);
+    expect(reportMarkdown(buildReport(live, skipped, "t"))).toContain(
+      `Still being worked on by the crew, nothing to do yet:\n\n- **${f.ids.renew}** · gym`,
+    );
+    expect(templateText({ ...live, merged: [] }).lead).toContain("The crew is still working.");
+    // A report saved before this fact existed still renders.
+    const { inProgress: _, ...old } = live;
+    expect(reportMarkdown(buildReport(old as ReportFacts, skipped, "t"))).toContain("## Needs you");
   });
 
   it("refuses an unknown shift", () => {
@@ -492,8 +534,11 @@ describe("small helpers", () => {
     expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, "u", MODEL)).toBe(
       "Review the pull request and merge or close it: the fix changes product code.",
     );
-    expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, null, MODEL)).toContain(
-      "postdated ship --bomb b1",
+    expect(nextStepFor({ id: "b1", status: "needs_human", dismiss_reason: null }, null, MODEL)).toBe(
+      "Read the last try on its bomb page and finish the fix by hand.",
+    );
+    expect(nextStepFor({ id: "b1", status: "diagnosed", dismiss_reason: null }, null, MODEL)).toBe(
+      "Still unfinished when the shift ended. Run postdated ship --bomb b1 to take it on.",
     );
     expect(nextStepFor({ id: "b1", status: "parked", dismiss_reason: BUDGET_USED_UP }, null, MODEL)).toContain(
       "limits.modelBudgetUsd",
@@ -501,6 +546,20 @@ describe("small helpers", () => {
     expect(nextStepFor({ id: "b1", status: "parked", dismiss_reason: "no fix after 3 tries" }, null, MODEL)).toContain(
       "fix it by hand",
     );
+  });
+
+  it("shortens a gate's reason and leaves no local path in it", () => {
+    expect(
+      shortGateReason(
+        "gate of b1 could not run: git reset failed: fatal: Unable to create 'C:/Users/A B/work/.git/index.lock': File exists.",
+      ),
+    ).toBe("git reset failed: fatal: Unable to create 'index.lock': File exists");
+    expect(shortGateReason("open C:\\Users\\A B\\x.txt: denied")).toBe("open x.txt: denied");
+    expect(shortGateReason("cannot stat /home/me/repo/a.js\nmore")).toBe("cannot stat a.js");
+    expect(shortGateReason("step 1 / step 2: https://example.com/a/b and src/a.js")).toBe(
+      "step 1 / step 2: https://example.com/a/b and src/a.js",
+    );
+    expect(shortGateReason("x".repeat(200))).toBe(`${"x".repeat(120)}…`);
   });
 
   it("picks the calendar year and words the weather", () => {

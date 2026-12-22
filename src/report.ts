@@ -19,9 +19,9 @@ import {
   type Tokens,
   tokensOf,
 } from "./agents.js";
-import { probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
+import { needsReader, probeCount, restartTimes, shiftBombs, shiftDays, shiftWindow } from "./api.js";
 import type { Config } from "./config.js";
-import { confirmedAndDismissed, FLAKY_REASON, type Ledger } from "./ledger.js";
+import { type AttemptRow, confirmedAndDismissed, FLAKY_REASON, type Ledger } from "./ledger.js";
 import { count, plural } from "./nightlog.js";
 
 export const MASTHEAD_DATE = "Friday 1 January 2027";
@@ -106,6 +106,8 @@ export interface ReportFacts {
   /** Bombs that still go off: confirmed or further along, not merged, not dismissed. */
   open: { bombId: string; target: string; breakUtc: string; tests: number }[];
   needsYou: NeedsYouFact[];
+  /** Unfinished bombs of a shift that is still running: the crew's, not the reader's. */
+  inProgress: { bombId: string; target: string; breakUtc: string }[];
   corrections: string[];
   weather: { year: number; months: WeatherMonth[] };
   modelSpendUsd: number;
@@ -135,21 +137,67 @@ export function pullText(url: string): string {
   return n ? `pull request #${n}` : "the pull request";
 }
 
+/** An absolute path up to its last part: a report never shows where files lie on this machine. */
+const LOCAL_PATH = /(?:(?<![A-Za-z])[A-Za-z]:|(?<![\w.:/\\]))[\\/]+(?=[^\s\\/])(?:[^'":\n]*[\\/])?/g;
+
+export const GATE_REASON_CHARS = 120;
+
+/** Why a gate could not run, from its event's message: one short line, no local path, no full stop. */
+export function shortGateReason(message: string): string {
+  const line = message.replace(/^gate of \S+ could not run: /, "").split("\n")[0] as string;
+  const text = withoutStop(line.replace(LOCAL_PATH, ""));
+  return text.length > GATE_REASON_CHARS ? `${text.slice(0, GATE_REASON_CHARS).trimEnd()}…` : text;
+}
+
+/** A text without its closing full stops, so a sentence can go on or end once after it. */
+function withoutStop(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === "." || text[end - 1] === " ")) end--;
+  return text.slice(0, end);
+}
+
+interface TryGate {
+  /** Any gate event at all in the time of the try. */
+  reached: boolean;
+  /** `6 times (why)` when the gate could not run and gave no verdict. */
+  broken?: string;
+}
+
+/** What the ledger's events say about the gate of one try, up to the start of the next try. */
+function gateOfTry(ledger: Ledger, a: AttemptRow, next: AttemptRow | undefined): TryGate {
+  const rows = ledger.db
+    .prepare(
+      `SELECT kind, message FROM events WHERE bomb_id = ? AND at >= ? AND at < ?
+       AND kind IN ('gate.ran', 'gate.broken', 'gate.fix_broken', 'gate.probe') ORDER BY id`,
+    )
+    .all(a.bomb_id, a.started_at, next?.started_at ?? "9999") as { kind: string; message: string }[];
+  const broken = rows.filter((r) => r.kind === "gate.broken" || r.kind === "gate.fix_broken");
+  const last = broken.at(-1);
+  if (!last || ledger.gatesOf(a.id).length > 0) return { reached: rows.length > 0 };
+  return { reached: true, broken: `${plural(broken.length, "time")} (${shortGateReason(last.message)})` };
+}
+
 export function nextStepFor(
   bomb: { id: string; status: string; dismiss_reason: string | null },
   pullUrl: string | null,
   model: string,
+  gateBroken?: string,
 ): string {
+  if (bomb.status !== "needs_human" && bomb.status !== "parked") {
+    const why = gateBroken ? `: the time gate could not run, ${gateBroken}` : "";
+    return `Still unfinished when the shift ended${why}. Run postdated ship --bomb ${bomb.id} to take it on.`;
+  }
   if (bomb.status === "needs_human") {
     return pullUrl
       ? `Review ${pullText(pullUrl)} and merge or close it: the fix changes product code.`
-      : `Run postdated ship --bomb ${bomb.id} and review the pull request it opens.`;
+      : "Read the last try on its bomb page and finish the fix by hand.";
   }
   if (bomb.dismiss_reason === NO_MODEL_KEY) return `Set ${keyName(model)} and run postdated fix --bomb ${bomb.id}.`;
   if (bomb.dismiss_reason === BUDGET_USED_UP) {
     return `Raise limits.modelBudgetUsd in the config, then run postdated fix --bomb ${bomb.id}.`;
   }
-  return `Read the finding on its bomb page and fix it by hand, or run postdated ship --bomb ${bomb.id} again.`;
+  // `postdated ship` and `postdated fix` both refuse a parked bomb with a finding.
+  return "Read the finding on its bomb page and fix it by hand.";
 }
 
 const TIRION_LIMIT = /limit/i;
@@ -235,23 +283,32 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
         pullNumber: pull?.number ?? null,
       };
     });
+  const running = shift.status === "running";
   const needsYou: NeedsYouFact[] = bombs
-    .filter((b) => b.status === "needs_human" || b.status === "parked")
+    .filter((b) => needsReader(b.status, running))
     .map((b) => {
       const pull = ledger.pullOfBomb(b.id);
+      const last = ledger.attemptsOf(b.id).at(-1);
       return {
         bombId: b.id,
         target: b.target_id,
         breakUtc: b.break_utc,
         status: b.status,
-        nextStep: nextStepFor(b, pull?.url ?? null, model),
+        nextStep: nextStepFor(b, pull?.url ?? null, model, last && gateOfTry(ledger, last, undefined).broken),
         pullRequest: pull?.url ?? null,
         pullNumber: pull?.number ?? null,
       };
     });
-  const open = bombs
-    .filter((b) => !["merged", "dismissed", "suspected"].includes(b.status))
-    .map((b) => ({ bombId: b.id, target: b.target_id, breakUtc: b.break_utc, tests: ledger.testsOfBomb(b.id).length }));
+  const openBombs = bombs.filter((b) => !["merged", "dismissed", "suspected"].includes(b.status));
+  const inProgress = openBombs
+    .filter((b) => !needsReader(b.status, running))
+    .map((b) => ({ bombId: b.id, target: b.target_id, breakUtc: b.break_utc }));
+  const open = openBombs.map((b) => ({
+    bombId: b.id,
+    target: b.target_id,
+    breakUtc: b.break_utc,
+    tests: ledger.testsOfBomb(b.id).length,
+  }));
 
   const year = calendarYear(w.firstDay, w.lastDay);
   const all = w.targets.length > 0 ? shiftDays(ledger, shift) : [];
@@ -295,6 +352,7 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
     merged,
     open,
     needsYou,
+    inProgress,
     corrections,
     weather: { year, months },
     modelSpendUsd: Math.round(ledger.modelSpendUsd() * 10_000) / 10_000,
@@ -430,7 +488,9 @@ export function templateText(facts: ReportFacts): { headline: string; lead: stri
     return {
       headline: `${n} time ${n === 1 ? "bomb" : "bombs"} found. None fixed yet.`,
       lead: capWords(
-        `The first goes off at ${instantText(first.breakUtc)} on ${first.target}. Needs you says what to do about each.`,
+        `The first goes off at ${instantText(first.breakUtc)} on ${first.target}. ${
+          facts.inProgress.length > 0 ? "The crew is still working." : "Needs you says what to do about each."
+        }`,
         LEAD_WORDS,
       ),
     };
@@ -687,6 +747,12 @@ export function reportMarkdown(r: Report): string {
       const link = n.pullRequest ? ` (${pullLink(n.pullRequest, n.pullNumber)})` : "";
       lines.push(`- **${n.bombId}** · ${n.target} · \`${n.breakUtc}\`: ${linkPulls(n.nextStep)}${link}`);
     }
+    lines.push("");
+  }
+  // Absent from a report saved before unfinished bombs were listed.
+  if (f.inProgress?.length) {
+    lines.push("Still being worked on by the crew, nothing to do yet:", "");
+    for (const b of f.inProgress) lines.push(`- **${b.bombId}** · ${b.target} · \`${b.breakUtc}\``);
     lines.push("");
   }
   lines.push("## Corrections", "");

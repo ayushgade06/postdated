@@ -14,6 +14,7 @@ import {
   groupSweepSteps,
   HttpError,
   isPlantedSample,
+  needsReader,
   pageEvent,
   plugTest,
   shiftBombNumbers,
@@ -146,6 +147,28 @@ describe("the read-only API", () => {
     const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
     expect(web.tonightNumbers(detail, bombs).confirmed).toBe(3);
     expect(numbersLine(reportFacts(f.ledger, SHIFT, "model"))).toContain(" · 3 bombs · ");
+  });
+
+  it("counts Needs you by one rule: an unfinished bomb is the reader's only once the shift has ended", async () => {
+    for (const status of ["confirmed", "diagnosed", "fixing", "gated"] as const) {
+      expect(needsReader(status, false)).toBe(true);
+      expect(needsReader(status, true)).toBe(false);
+    }
+    for (const status of ["needs_human", "parked"] as const) expect(needsReader(status, true)).toBe(true);
+    for (const status of ["merged", "dismissed", "suspected"] as const) expect(needsReader(status, false)).toBe(false);
+
+    const { get, f } = await serve();
+    f.ledger.updateBomb(f.ids.parked, { status: "fixing" }, "2026-12-28T06:00:00.000Z");
+    const web: Json = await import(new URL("../web/app.js", import.meta.url).href);
+    for (const [status, n] of [
+      ["finished", 2],
+      ["running", 1],
+    ] as const) {
+      f.ledger.updateShift(SHIFT, { status });
+      const detail = (await get(`/api/shifts/${SHIFT}`)).body;
+      expect(web.tonightNumbers(detail, []).needsYou).toBe(n);
+      expect(reportFacts(f.ledger, SHIFT, "model").needsYou).toHaveLength(n);
+    }
   });
 
   it("gives one day per day of the window, per target or the worst across targets", async () => {

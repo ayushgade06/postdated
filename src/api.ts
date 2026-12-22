@@ -6,6 +6,7 @@ import { addDays, parseDay, windowDays } from "./calendar.js";
 import type { Config } from "./config.js";
 import {
   type BombRow,
+  type BombStatus,
   CONFIRMED_STATUSES,
   confirmedAndDismissed,
   FLAKY_REASON,
@@ -188,6 +189,15 @@ export function shiftBombNumbers(ledger: Ledger, shiftId: string): { confirmed: 
   return shift ? confirmedAndDismissed(bombCountsByStatus(ledger, shift)) : ledger.bombCounts(shiftId);
 }
 
+/**
+ * Whether a bomb is the reader's to act on ("Needs you"), the one rule of the report, the API and the page: left to
+ * a person or parked, always; confirmed but unfinished, once no crew is running that could still finish it.
+ */
+export function needsReader(status: BombStatus, shiftRunning: boolean): boolean {
+  if (status === "needs_human" || status === "parked") return true;
+  return CONFIRMED_STATUSES.includes(status) && status !== "merged" && !shiftRunning;
+}
+
 export function shiftDetail(ctx: ApiContext, id: string) {
   const { ledger, config } = ctx;
   const shift = getShift(ledger, id);
@@ -219,6 +229,7 @@ export function shiftDetail(ctx: ApiContext, id: string) {
     restartTimes: restartTimes(ledger, shift.id),
     bombs: bombCountsByStatus(ledger, shift),
     bombsConfirmed: shiftBombNumbers(ledger, shift.id).confirmed,
+    needsYou: shiftBombs(ledger, shift).filter((b) => needsReader(b.status, shift.status === "running")).length,
     plug: plugTest(ledger, shift.id),
   };
 }
