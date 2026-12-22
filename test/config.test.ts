@@ -53,9 +53,9 @@ describe("loadConfig", () => {
     expect(config.model).toBe("anthropic:claude-sonnet-5-5");
     expect(config.port).toBe(2027);
     expect(config.targets.map((t) => [t.mirrorRepo, t.sonarKey])).toEqual([
-      ["ayushgade06/pd-gym-pass", "ayushgade06_pd-gym-pass"],
+      ["ayushgade06/pd-gym-pass-2", "ayushgade06_pd-gym-pass-2"],
       ["ayushgade06/pd-harmonic-beacon-webapp", "ayushgade06_pd-harmonic-beacon-webapp"],
-      ["ayushgade06/pd-project-room", "ayushgade06_pd-project-room"],
+      ["ayushgade06/pd-project-room-2", "ayushgade06_pd-project-room-2"],
     ]);
     const gym = config.targets[0];
     expect(gym).toMatchObject({
