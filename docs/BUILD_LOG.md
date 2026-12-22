@@ -122,8 +122,8 @@ Notes, all times IST:
 | M7 review fixes                         | `sess_ed50eb3cd7963ffc` | 45m 24s          | claude-opus-5-5 | $9.57                   |
 | Doctor fix                              | `sess_b48a6b32d317e632` | 3m 15s           | claude-opus-5-5 | $0.28                   |
 | Gate fix for `[id]` paths (PR #10)      | `sess_1abb21527afa5a7b` | 34m 26s          | claude-opus-5-5 | $6.07                   |
-| Locks, flaky gates, false merges (PR #13) | `sess_89cc584d212d16a4` | –              | claude-opus-5-5 | $4.99                   |
-| Report fixes (PR #11, resumed)          | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5 | $3.71 + $2.34           |
+| Locks, flaky gates, false merges (PR #13) | `sess_89cc584d212d16a4` | –              | claude-opus-5-5 | $9.70                   |
+| Report fixes (PR #11, resumed)          | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5 | $9.50                    |
 | Mirror names in a test (PR #12)         | `sess_60ac803d16e21426` | –                | claude-opus-5-5 | $0.18                   |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.
