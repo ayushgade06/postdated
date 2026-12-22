@@ -11,8 +11,8 @@
       "test": "node --test --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
       "testFiles": "test/*.test.js",
       "memory": "1g",
-      "mirrorRepo": "ayushgade06/pd-gym-pass",
-      "sonarKey": "ayushgade06_pd-gym-pass"
+      "mirrorRepo": "ayushgade06/pd-gym-pass-2",
+      "sonarKey": "ayushgade06_pd-gym-pass-2"
     },
     {
       "id": "harmonic-beacon",
@@ -41,8 +41,8 @@
       "test": "node --test --test-force-exit --test-timeout=30000 --test-reporter=junit --test-reporter-destination=$PD_JUNIT {files}",
       "testFiles": "tests/begin-scope-retry.test.js",
       "timeoutSeconds": 300,
-      "mirrorRepo": "ayushgade06/pd-project-room",
-      "sonarKey": "ayushgade06_pd-project-room"
+      "mirrorRepo": "ayushgade06/pd-project-room-2",
+      "sonarKey": "ayushgade06_pd-project-room-2"
     }
   ]
 }
