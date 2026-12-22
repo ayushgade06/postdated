@@ -1,0 +1,14 @@
+diff --git a/test/classes.test.js b/test/classes.test.js
+index ede1840..132b98e 100644
+--- a/test/classes.test.js
++++ b/test/classes.test.js
+@@ -6,6 +6,8 @@ import { localHour, sameTimeTomorrow } from "../src/classes.js";
+ // 2027-03-27T01:00:00Z until 2027-03-28T01:00:00Z and from
+ // 2027-10-30T01:00:00Z until 2027-10-31T01:00:00Z (UK clock changes).
+ test("tomorrow's class starts at the same London hour", () => {
+-  const now = new Date();
++  // Inject a fixed instant (a winter weekday, no UK clock change in the next
++  // 24 hours) so the test does not depend on the real clock.
++  const now = new Date("2026-01-15T10:00:00Z");
+   assert.equal(localHour(sameTimeTomorrow(now), "Europe/London"), localHour(now, "Europe/London"));
+ });

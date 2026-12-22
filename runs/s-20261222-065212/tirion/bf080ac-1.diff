@@ -1,0 +1,31 @@
+diff --git a/src/card.js b/src/card.js
+index 7cb4cdf..7fc576c 100644
+--- a/src/card.js
++++ b/src/card.js
+@@ -1,5 +1,13 @@
+ const DAY_MS = 86_400_000;
+ 
++/** ISO 8601 week-year of a UTC date: the year of the Thursday of its week. */
++export function isoWeekYear(date) {
++  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
++  const weekday = d.getUTCDay() || 7;
++  d.setUTCDate(d.getUTCDate() + 4 - weekday);
++  return d.getUTCFullYear();
++}
++
+ /** ISO 8601 week number (1-53) of a UTC date. */
+ export function isoWeek(date) {
+   const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+@@ -11,10 +19,8 @@ export function isoWeek(date) {
+ 
+ /**
+  * Week code printed on a member card, like `2027-W05`.
+- * PLANTED BUG (bomb 3): uses the calendar year instead of the ISO week-year,
+- * so the first days of January that still belong to the last ISO week of the
+- * previous year get codes like `2027-W53`.
++ * Uses the ISO week-year so codes always sort chronologically across new year.
+  */
+ export function weekCode(date) {
+-  return `${date.getUTCFullYear()}-W${String(isoWeek(date)).padStart(2, "0")}`;
++  return `${isoWeekYear(date)}-W${String(isoWeek(date)).padStart(2, "0")}`;
+ }

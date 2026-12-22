@@ -1,0 +1,44 @@
+diff --git a/src/app/api/auth/ticket/__tests__/route.test.ts b/src/app/api/auth/ticket/__tests__/route.test.ts
+index 26df39e..45e6f85 100644
+--- a/src/app/api/auth/ticket/__tests__/route.test.ts
++++ b/src/app/api/auth/ticket/__tests__/route.test.ts
+@@ -18,6 +18,8 @@ const OTHER_CODE = 'HB26-ZZZZ-0000-9YQT';
+ const EMAIL = 'ana@example.com';
+ const NAME = 'Ana';
+ const CLIENT = '203.0.113.9';
++/** A year past the current clock, so the fixture ticket and session never expire mid-suite. */
++const inOneYear = () => new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+ 
+ type EntitlementRow = {
+     id: string;
+@@ -46,7 +48,7 @@ function ticketRow(overrides: Partial<EntitlementRow> = {}): EntitlementRow {
+         accountId: null,
+         accountIssuer: null,
+         boundAt: null,
+-        expiresAt: new Date('2027-08-05T00:00:00.000Z'),
++        expiresAt: inOneYear(),
+         revokedAt: null,
+         ...overrides,
+     };
+@@ -360,7 +362,7 @@ describe('POST /api/auth/ticket', () => {
+             }),
+         ], [{
+             tokenDigest: digestSessionToken(accountToken),
+-            expiresAt: new Date('2027-08-05T00:00:00.000Z'),
++            expiresAt: inOneYear(),
+             accountIssuer: issuer,
+             accountSubject: 'acct_opaque_123',
+             accountSessionId: 'central-device-sid',
+diff --git a/src/lib/__tests__/auth.test.ts b/src/lib/__tests__/auth.test.ts
+index 5320120..fe3537d 100644
+--- a/src/lib/__tests__/auth.test.ts
++++ b/src/lib/__tests__/auth.test.ts
+@@ -179,7 +179,7 @@ async function attendeeRow(entitlement: Record<string, unknown> = {}) {
+             tier: 'GLOBAL_SOUTH',
+             codeLastFour: '4XZP',
+             state: 'BOUND',
+-            expiresAt: new Date('2027-08-05T00:00:00.000Z'),
++            expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+             revokedAt: null,
+             ...entitlement,
+         },

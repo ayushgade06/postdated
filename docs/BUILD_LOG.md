@@ -48,6 +48,35 @@ One line per notable step: date, what was done, notes.
 
 | | |
 | --- | --- |
+| Shift | `s-20261222-065212`, 740 days × 3 targets = 2,220 project-days, 2 workers, a new ledger and new mirrors |
+| Start and end | Tue 22 Dec 2026, 12:22:12 to 22:22:14 IST, ended by itself |
+| Days | 2,220 decided (2,179 failing), 0 void. 63 of them were answered by a probe the bisector or the gate had already run that night |
+| Probes | 2,703 started for the sweep and for pinning (2,701 finished, 2 interrupted), and 583 finished for the time gate |
+| Repeated | 0 |
+| Restarts | 1: the plug test, 18:43:22 to 18:44:23 IST, filmed in one take |
+| Longest quiet stretch | 6.28 h, 12:22 to 18:38 IST |
+| Bombs | 10 confirmed (3 real, 7 planted), 4 suspects dismissed |
+| Fix tries | 13 Tirion runs. 4 rejections: 2 by the time gate (G3, G4), 2 by SonarQube |
+| Merged | 6, each checked on GitHub (merge commit on the mirror's `main`): harmonic-beacon `bc6f389` (PR #1) and `bbfdc2d` (PR #2), project-room `bf1d0cd` (PR #1), gym-pass `b9a91d1` (PR #2), `bdeb118` (PR #3) and `b4e873c` (PR #6). The last one does not fix the bug, see below |
+| Left for a person | 3, product code: gym-pass `bdfb953` (PR #1), `bc67cf6` (PR #4), `bf080ac` (PR #5) |
+| Parked | 1: gym-pass `b0fbb21`, time zone in product code, no safe automatic fix |
+| Models | 10 Detective calls, $0.12; 1 Editor call, $0.01 |
+
+Notes, all times IST:
+
+- **The merge that fixes nothing.** For `b4e873c` the Detective named product code (`src/classes.js:7`). Try 1 changed it and failed SonarQube's coverage condition. Try 2 pinned the test to `2026-01-15T10:00:00Z` and passed every gate. The merge rule asked only whether a fix touches product code. Found on 22 December by reading all six merged diffs; the other five are proper fixes. The rule was changed after the run, by Tirion, in the entry above.
+- **SonarQube's two rejections.** `b4e873c` try 1: new code without coverage. `bf1d0cd` try 1: the time-bomb issue the crew itself had filed on that file.
+- **One gate could not run at first.** At 13:57 the gate for `bbfdc2d` got two void probes in a row; the crew logged it and tried again by itself, and the fix was merged later.
+- **One test excluded after the restart.** When harmonic-beacon was prepared again at 18:46, a LiveKit telemetry test failed one of the three control runs at the current time and was excluded. The report lists the same test among its flaky ones.
+- **The report.** Written by the crew at 20:52, the time set with `--report-at`, so it covers 1,939 days. Its headline says "login tests"; the 16 tests are contribution (14) and tapestry (2) route tests. The number check proves that numbers exist, not that words are right.
+- **Who did what.** Claude Code started the run and, for the plug test, ran a script that closed the crew's window, checked that the process was gone, and started the same command again. In between it only read the log.
+
+## The first night, 21 December (added by Claude Code, from the crew's ledger and log)
+
+This night is not the entry's evidence and its folder is not in the repository. It is described here because it happened, and because pull requests #11 to #13 exist to fix what it showed.
+
+| | |
+| --- | --- |
 | Shift | `s-20261221-095335`, 740 days × 3 targets = 2,220 project-days, 2 workers |
 | Start and end | Mon 21 Dec 2026 15:23:35 IST to Tue 22 Dec 01:23:41 IST, ended by itself |
 | Days | 1,934 decided (1,887 failing), 1 void (harmonic-beacon 2028-03-06, two timeouts), 285 never decided |
@@ -93,5 +122,8 @@ Notes, all times IST:
 | M7 review fixes                         | `sess_ed50eb3cd7963ffc` | 45m 24s          | claude-opus-5-5 | $9.57                   |
 | Doctor fix                              | `sess_b48a6b32d317e632` | 3m 15s           | claude-opus-5-5 | $0.28                   |
 | Gate fix for `[id]` paths (PR #10)      | `sess_1abb21527afa5a7b` | 34m 26s          | claude-opus-5-5 | $6.07                   |
+| Locks, flaky gates, false merges (PR #13) | `sess_89cc584d212d16a4` | –              | claude-opus-5-5 | $4.99                   |
+| Report fixes (PR #11, resumed)          | `sess_e167a2c3e1adec2d` | –                | claude-opus-5-5 | $3.71 + $2.34           |
+| Mirror names in a test (PR #12)         | `sess_60ac803d16e21426` | –                | claude-opus-5-5 | $0.18                   |
 
 Every run was headless (`tirion --prompt @<brief> --mode build --access auto --format result-json --allow-network`). Claude Code wrote the briefs, then re-ran lint, typecheck and tests, pushed, and checked the SonarQube gate after each step. M3 check by Claude Code: 90-day gym-pass shift hard-killed after 40 s and resumed: 90 of 90 days decided, 0 repeated, 2 interrupted, no container left.

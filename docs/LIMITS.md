@@ -17,7 +17,7 @@
 - **An unscoped bisect runs the whole suite.** Node 22's JUnit output names no test file, so those probes use
   the target's `testFiles`: exact, only slower.
 - **Traces were not sent to Future AGI.** Access was still on the early-access list, so there were no keys. The official
-  night's trace is a local file, `runs/s-20261221-095335/trace.json`.
+  night's trace is a local file, `runs/s-20261222-065212/trace.json`.
 - **G6 is not built.** Every gate records G6 as `not_run` ("not built yet"), never as passed.
 - **G5 reads the diff text only.** It counts `test(`/`it(`/`describe(`, skips and `assert`/`expect(` per changed
   test file and looks for later dates in added lines. A test that changes its own input instead (the live renew.js
