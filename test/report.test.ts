@@ -5,7 +5,7 @@ import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUDGET_USED_UP, NO_MODEL_KEY } from "../src/agents.js";
 import { main, realCommandDeps } from "../src/cli.js";
-import { openLedger } from "../src/ledger.js";
+import { type AttemptRow, openLedger } from "../src/ledger.js";
 import {
   buildReport,
   calendarYear,
@@ -266,6 +266,34 @@ describe("reportFacts", () => {
     // A report saved before this fact existed still renders.
     const { inProgress: _, ...old } = live;
     expect(reportMarkdown(buildReport(old as ReportFacts, skipped, "t"))).toContain("## Needs you");
+  });
+
+  it("says of a try without a verdict whether its gate broke, never finished or was never reached", () => {
+    const f = fixture();
+    const line = () =>
+      reportFacts(f.ledger, SHIFT, MODEL).corrections.find((c) => c.startsWith(`Try 1 for ${f.ids.renew}`));
+    expect(line()).toBe(`Try 1 for ${f.ids.renew} never reached the gate.`);
+    f.ledger.addEvent({
+      shiftId: SHIFT,
+      at: "2026-12-28T04:30:00.000Z",
+      level: "info",
+      kind: "gate.probe",
+      bombId: f.ids.renew,
+      message: "gate probe",
+    });
+    expect(line()).toBe(`Try 1 for ${f.ids.renew} reached the gate, but the gate never finished.`);
+    breakGate(f, 1);
+    expect(line()).toBe(
+      `Try 1 for ${f.ids.renew} reached the gate, but the gate could not run, 1 time (git reset failed: Unable to create 'index.lock': File exists).`,
+    );
+    // The events of a later try are not held against this one.
+    f.ledger.insertAttempt({
+      ...(f.ledger.attemptsOf(f.ids.renew)[0] as AttemptRow),
+      id: "later",
+      number: 2,
+      started_at: "2026-12-28T04:45:00.000Z",
+    });
+    expect(line()).toBe(`Try 1 for ${f.ids.renew} reached the gate, but the gate never finished.`);
   });
 
   it("refuses an unknown shift", () => {

@@ -244,7 +244,8 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
   let tries = 0;
   let g6: string | undefined;
   for (const b of bombs) {
-    for (const a of ledger.attemptsOf(b.id)) {
+    const attempts = ledger.attemptsOf(b.id);
+    for (const [i, a] of attempts.entries()) {
       tries++;
       const gates = ledger.gatesOf(a.id);
       const failed = gates.filter((g) => g.result === "fail");
@@ -255,7 +256,13 @@ export function reportFacts(ledger: Ledger, shiftId: string, model: string): Rep
         const what = a.reason && TIRION_LIMIT.test(a.reason) ? "Tirion hit a limit on" : "No fix came from";
         corrections.push(`${what} try ${a.number} for ${b.id}: ${a.reason ?? a.outcome}.`);
       } else if (a.outcome === "diff" && gates.length === 0) {
-        corrections.push(`Try ${a.number} for ${b.id} never reached the gate.`);
+        const gate = gateOfTry(ledger, a, attempts[i + 1]);
+        const what = gate.broken
+          ? `reached the gate, but the gate could not run, ${gate.broken}`
+          : gate.reached
+            ? "reached the gate, but the gate never finished"
+            : "never reached the gate";
+        corrections.push(`Try ${a.number} for ${b.id} ${what}.`);
       }
       const six = gates.find((g) => g.check_id === "G6" && g.result === "not_run");
       if (six) g6 = six.detail ?? "not run";
