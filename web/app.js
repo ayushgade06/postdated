@@ -93,6 +93,17 @@ export function calendarMonths(plan, year) {
   return months.map((m, i) => ({ ...m, heading: i === 0 || months[i - 1].year !== m.year }));
 }
 
+/** The Year Map's key: what each mark means, in plain words. */
+export const LEGEND = [
+  "Grey number in an empty box: not tested yet",
+  "Dashed box: being tested now",
+  "Blue tick: every test passed on that day",
+  "Red cross and a number: tests fail on that day; the number says how many",
+  "Red cross with a blue FIXED stamp: the day failed, and a fix for it was merged; the bug page says if the bug is really gone",
+  "Grey ~: it failed only on a false alarm that was dismissed",
+  "?: no answer for that day: the tests could not run, timed out, or gave a different answer when run again",
+];
+
 /** Where a key moves the focus from `day`, kept inside the window; undefined for other keys. */
 export function moveDay(day, key, firstDay, lastDay) {
   const moves = {
@@ -213,39 +224,102 @@ export function mapMessage(shift, days) {
   return undefined;
 }
 
-function plural(n, one, many = `${one}s`) {
-  return `${count(n)} ${n === 1 ? one : many}`;
-}
-
 /** The target of a bomb in the paper, with a planted sample labelled, as the Markdown report does. */
 export function targetText(x) {
   return x.planted ? `${x.target} (planted sample)` : x.target;
 }
 
-function probesText(facts) {
-  const s = facts.probeSplit;
-  if (!s) return `${plural(facts.probes, "probe")} finished`;
-  return (
-    `${plural(facts.probes, "probe")} finished (${count(s.sweepAndPinning)} sweep and pinning, ${count(s.timeGate)} time gate), ` +
-    `${count(s.interrupted)} interrupted`
-  );
+/** Bomb states that two bisects confirmed, as `CONFIRMED_STATUSES` in src/ledger.ts. */
+const CONFIRMED = ["confirmed", "diagnosed", "fixing", "gated", "merged", "parked", "needs_human"];
+
+/** The summary strip, as `summaryNumbers` in src/report.ts: found = fixed + merged but not fixed + waiting + working. */
+export function summaryNumbers(facts) {
+  const found = Object.entries(facts.bombs ?? {})
+    .filter(([s]) => CONFIRMED.includes(s))
+    .reduce((sum, [, n]) => sum + n, 0);
+  return {
+    found,
+    fixed: facts.merged?.length ?? 0,
+    mergedNotFixed: facts.mergedNotFixed?.length ?? 0,
+    waiting: facts.needsYou?.length ?? 0,
+    working: facts.inProgress?.length ?? 0,
+  };
 }
 
-/** The numbers line of the paper, the same words as the Markdown report. */
-export function numbersText(facts) {
-  const bombs = Object.entries(facts.bombs ?? {})
-    .filter(([s]) => s !== "dismissed")
-    .reduce((sum, [, n]) => sum + n, 0);
-  const planted = facts.plantedBombs ? ` (${count(facts.plantedBombs)} on planted samples)` : "";
+/** The four numbers of the strip with their labels; `merged but not fixed` only when above 0. */
+export function summaryItems(facts) {
+  const s = summaryNumbers(facts);
+  const items = [
+    { kind: "found", label: "date bugs found", value: s.found },
+    { kind: "fixed", label: "fixed", value: s.fixed },
+  ];
+  if (s.mergedNotFixed > 0) items.push({ kind: "bad", label: "merged but not fixed", value: s.mergedNotFixed });
+  items.push({ kind: "waiting", label: "waiting for you", value: s.waiting });
+  return items;
+}
+
+/** The numbers table of the paper, the same rows as report.md (`numbersRows` in src/report.ts). */
+export function numbersRows(facts) {
   const kept = facts.days.kept ?? 0;
-  const split = kept > 0 ? ` (${count(facts.days.runTonight ?? 0)} run tonight, ${count(kept)} kept from earlier)` : "";
-  const alarms = facts.days.falseAlarm ? ` · ${plural(facts.days.falseAlarm, "false-alarm day")}` : "";
-  return (
-    `${count(facts.days.decided)} of ${plural(facts.days.total, "day")} decided${split} · ` +
-    `${probesText(facts)}${alarms} · ` +
-    `${plural(bombs, "bomb")}${planted} · ${plural(facts.tries, "try", "tries")} · ${plural(facts.restarts, "restart")} · ` +
-    `${count(facts.repeated)} repeated probes`
-  );
+  const split =
+    kept > 0 ? ` (${count(facts.days.runTonight ?? 0)} tonight, ${count(kept)} kept from an earlier night)` : "";
+  const s = facts.probeSplit;
+  const checks = s && s.timeGate > 0 ? ` (${count(s.timeGate)} to check fixes)` : "";
+  return [
+    ["Days checked", `${count(facts.days.decided)} of ${count(facts.days.total)}${split}`],
+    ["Test runs", `${count(facts.probes)}${checks}`],
+    ["Stopped half-way and run again", s ? count(s.interrupted) : "–"],
+    ["Run twice", count(facts.repeated)],
+    ["Fixes tried", count(facts.tries)],
+    ["Restarts", count(facts.restarts)],
+  ];
+}
+
+/** `1 March 2027, 00:00 UTC`, with the seconds when they are not zero (`breakText` in src/report.ts). */
+export function breakLabel(iso) {
+  const time = iso.slice(17, 19) === "00" ? iso.slice(11, 16) : iso.slice(11, 19);
+  return `${longDate(iso.slice(0, 10))}, ${time} UTC`;
+}
+
+/** The first two sentences of a text. */
+export function twoSentences(text) {
+  const first = text.indexOf(". ");
+  const second = first >= 0 ? text.indexOf(". ", first + 2) : -1;
+  return (second >= 0 ? text.slice(0, second + 1) : text).trim();
+}
+
+/** The line for a report delivered before its shift ended (`lateNote` in src/report.ts), or undefined. */
+export function lateNote(deliveredAt, endedAt, time = clock) {
+  if (!endedAt || !(Date.parse(deliveredAt) < Date.parse(endedAt))) return undefined;
+  return `The words were written at ${time(deliveredAt)}, before the shift ended. The numbers are the final ones.`;
+}
+
+/** `2 false alarms were dismissed.` */
+export function falseAlarmCount(n) {
+  return n === 1 ? "1 false alarm was dismissed." : `${count(n)} false alarms were dismissed.`;
+}
+
+export const WEATHER_INTRO =
+  "Each month shows when its tests would first fail if nothing were fixed: a red umbrella means the tests would fail from that day on.";
+
+const STATUS_SENTENCES = {
+  suspected: "Suspected: a second search has not confirmed it yet.",
+  confirmed: "Confirmed: the crew has not started a fix yet.",
+  diagnosed: "The cause is found; no fix has been written yet.",
+  fixing: "The crew is writing a fix.",
+  gated: "A fix passed the checks and waits to be merged.",
+  merged: "Fixed: the fix was merged.",
+  parked: "Put aside: the crew stopped, and a person must take it on.",
+  needs_human: "Waiting for a person: the crew will not finish this by itself.",
+  dismissed: "Dismissed as a false alarm.",
+};
+
+/** A bomb's status as a sentence; a merge whose bug is still in the product is not called fixed. */
+export function statusSentence(bomb) {
+  if (bomb.status === "merged" && bomb.bugStillInProduct) {
+    return "Merged, but not fixed: the fix changed only tests, and the bug is still in the product code.";
+  }
+  return STATUS_SENTENCES[bomb.status] ?? `Status: ${String(bomb.status).replace("_", " ")}.`;
 }
 
 /** One weather cell: a mark and a word under it. Off (outside the window), clear, false alarm, or a storm. */
@@ -431,7 +505,7 @@ function main() {
 }
 
 function show(...children) {
-  main().replaceChildren(...children);
+  main().replaceChildren(...children.filter((c) => c !== null && c !== undefined));
 }
 
 function errorLine(error) {
@@ -631,7 +705,7 @@ function renderTonight() {
   holder.replaceChildren(
     item("Days decided", n.decided),
     item("Bombs confirmed", n.confirmed),
-    item("Fixed", n.fixed),
+    item("Fixes merged", n.fixed),
     item("False-alarm days", n.falseAlarm, "alarm"),
     item("Needs you", n.needsYou, "needs"),
   );
@@ -791,13 +865,7 @@ async function renderMap() {
     h(
       "ul",
       { class: "legend", "aria-label": "Key" },
-      h("li", {}, "Grey numeral, empty box: not tested"),
-      h("li", {}, "Dashed box: being tested"),
-      h("li", {}, "Blue tick: passed"),
-      h("li", {}, "Red cross and count: failed"),
-      h("li", {}, "Blue FIXED stamp over the cross: fixed"),
-      h("li", {}, "Grey ~: fails only on a dismissed false alarm"),
-      h("li", {}, "?: no verdict, or flaky"),
+      LEGEND.map((line) => h("li", {}, line)),
     ),
     h("p", { class: "ticker", id: "ticker", "aria-hidden": "true" }, "Waiting for the night's first line."),
     h("p", { class: "visually-hidden", id: "ticker-live", "aria-live": "polite" }),
@@ -840,10 +908,11 @@ function section(title, ...body) {
   return h("section", {}, h("h2", {}, title), ...body);
 }
 
-function plainTable(head, rows) {
+/** A table whose cells carry their column's name, so a narrow screen can stack each row with its labels. */
+function plainTable(head, rows, cls = "") {
   return h(
     "table",
-    { class: "plain" },
+    { class: `plain${cls ? ` ${cls}` : ""}` },
     h(
       "thead",
       {},
@@ -860,15 +929,11 @@ function plainTable(head, rows) {
         h(
           "tr",
           {},
-          r.map((c) => h("td", {}, c)),
+          r.map((c, i) => h("td", { "data-label": head[i] }, c)),
         ),
       ),
     ),
   );
-}
-
-function bombLink(id, text = id) {
-  return h("a", { href: `bombs/${id}/` }, text);
 }
 
 /** A text with each raw pull request URL as a short link (`pull request #2`). */
@@ -894,7 +959,197 @@ async function renderReport() {
     return show(errorLine(error));
   }
   const f = r.facts;
-  const weather = h(
+  const late = lateNote(r.deliveredAt, f.endedAt);
+  show(
+    h(
+      "article",
+      { class: "paper" },
+      h(
+        "header",
+        { class: "paper-head" },
+        h("p", { class: "paper-title" }, "The Postdate"),
+        h("p", { class: "paper-date" }, r.masthead),
+        h("p", { class: "paper-delivered" }, `Delivered ${deliveredText(r.deliveredAt)} · shift ${r.shiftId}`),
+      ),
+      h("h1", {}, r.headline),
+      h("p", { class: "lead" }, linked(r.lead)),
+      summaryStrip(f),
+      section("Needs you", ...needsBody(f)),
+      section("Fixed overnight", ...fixedBody(f)),
+      section("What went wrong", ...wrongBody(f)),
+      section("The weather", h("p", {}, WEATHER_INTRO), h("p", {}, r.weatherLine), weatherStrip(f), weatherLegend()),
+      section(
+        "The numbers",
+        plainRows(numbersRows(f), "numbers"),
+        h("p", { class: "byline" }, r.writerNote),
+        late ? h("p", { class: "late" }, late) : null,
+      ),
+    ),
+  );
+}
+
+function pullLink(url, n, prefix = "") {
+  return h("a", { href: url }, `${prefix}${n ? `pull request #${n}` : pullText(url)}`);
+}
+
+function detailsLink(id) {
+  return h("a", { href: `bombs/${id}/`, title: `Bomb ${id}` }, "See the details");
+}
+
+/** A table of row labels and values. */
+function plainRows(rows, cls) {
+  return h(
+    "table",
+    { class: `plain rows ${cls}` },
+    h(
+      "tbody",
+      {},
+      rows.map(([k, v]) => h("tr", {}, h("th", { scope: "row" }, k), h("td", {}, v))),
+    ),
+  );
+}
+
+function summaryStrip(f) {
+  const s = summaryNumbers(f);
+  return h(
+    "div",
+    { class: "summary-holder" },
+    h(
+      "dl",
+      { class: "summary", "aria-label": "The night in numbers" },
+      summaryItems(f).map((i) =>
+        h("div", { class: `sum ${i.kind}` }, h("dt", {}, i.label), h("dd", {}, count(i.value))),
+      ),
+    ),
+    s.working > 0 ? h("p", { class: "summary-note" }, `${count(s.working)} still being worked on by the crew.`) : null,
+  );
+}
+
+function needsCard(n) {
+  const about = [targetText(n), `breaks on ${breakLabel(n.breakUtc)}`];
+  if (typeof n.tests === "number") about.push(testsWord(n.tests));
+  return h(
+    "li",
+    { class: "needs-card" },
+    // A report saved before titles existed has only the step.
+    h("h3", {}, n.title ?? linked(n.nextStep)),
+    h("p", { class: "needs-about" }, about.join(" · ")),
+    n.cause ? h("p", {}, twoSentences(n.cause)) : null,
+    n.title ? h("p", {}, linked(n.nextStep)) : null,
+    h(
+      "p",
+      { class: "needs-links" },
+      n.pullRequest ? [pullLink(n.pullRequest, n.pullNumber, "Open "), " · "] : null,
+      detailsLink(n.bombId),
+    ),
+  );
+}
+
+function needsBody(f) {
+  const body = [
+    f.needsYou.length ? h("ol", { class: "needs" }, f.needsYou.map(needsCard)) : h("p", {}, "Nothing needs you."),
+  ];
+  if (f.inProgress?.length) {
+    body.push(
+      h("p", {}, "Still being worked on by the crew, nothing to do yet:"),
+      h(
+        "ul",
+        { class: "plain-list" },
+        f.inProgress.map((b) =>
+          h("li", {}, `${targetText(b)} · breaks on ${breakLabel(b.breakUtc)} · `, detailsLink(b.bombId)),
+        ),
+      ),
+    );
+  }
+  return body;
+}
+
+function fixedBody(f) {
+  if (!f.merged.length) return [h("p", {}, "Nothing was fixed tonight.")];
+  // Real projects first; a report saved before the order was kept may hold them mixed.
+  const rows = [...f.merged].sort((a, b) => Number(Boolean(a.planted)) - Number(Boolean(b.planted)));
+  const table = plainTable(
+    ["Project", "Breaks on", "Tests", "Fix", "Details"],
+    rows.map((m) => [
+      h("span", {}, m.target, m.planted ? [" ", h("span", { class: "tag" }, "planted test")] : null),
+      breakLabel(m.breakUtc),
+      h("span", { class: "figure" }, count(m.tests.length)),
+      m.pullRequest ? pullLink(m.pullRequest, m.pullNumber) : "–",
+      detailsLink(m.bombId),
+    ]),
+    "fixed",
+  );
+  const planted = rows.some((m) => m.planted)
+    ? h(
+        "p",
+        { class: "note" },
+        "A planted test is a bug we put in ourselves, in our own sample project, to test the crew.",
+      )
+    : null;
+  return [table, planted];
+}
+
+function notFixedItem(m) {
+  return h(
+    "li",
+    {},
+    `The fix for the bug in ${targetText(m)} that breaks on ${longDate(m.breakUtc.slice(0, 10))} was merged`,
+    m.pullRequest ? [" in ", pullLink(m.pullRequest, m.pullNumber)] : null,
+    ", but it only changed the test. The bug is still in ",
+    m.file ? h("code", {}, m.file) : "the product code",
+    ": a person must fix it. ",
+    detailsLink(m.bombId),
+  );
+}
+
+function alarmItem(a) {
+  return h(
+    "li",
+    {},
+    a.text,
+    a.tests.length
+      ? h(
+          "details",
+          {},
+          h("summary", {}, "Which tests"),
+          h(
+            "ul",
+            {},
+            a.tests.map((t) => h("li", {}, t)),
+          ),
+        )
+      : null,
+  );
+}
+
+function wrongBody(f) {
+  const list = (items, item = (t) => h("li", {}, t)) => h("ul", { class: "plain-list" }, items.map(item));
+  const w = f.wrong;
+  if (!w) {
+    // A report saved before the groups existed: its corrections as they were.
+    const old = f.corrections ?? [];
+    return [old.length ? list(old) : h("p", {}, "Nothing went wrong.")];
+  }
+  const body = [];
+  const group = (title, ...nodes) => body.push(h("h3", {}, title), ...nodes);
+  const bad = f.mergedNotFixed ?? [];
+  if (bad.length) group("Merged, but the bug is still there", list(bad, notFixedItem));
+  if (w.turnedDown.length) {
+    group(
+      "Fixes we turned down",
+      list(w.turnedDown),
+      h("p", { class: "note" }, "The full detail of each try is on its bomb page."),
+    );
+  }
+  if (w.falseAlarms.items.length) {
+    group("False alarms", h("p", {}, falseAlarmCount(w.falseAlarms.count)), list(w.falseAlarms.items, alarmItem));
+  }
+  if (w.night.length) group("The night itself", list(w.night));
+  return body.length ? body : [h("p", {}, "Nothing went wrong.")];
+}
+
+function weatherStrip(f) {
+  return h(
     "ol",
     { class: "weather", "aria-label": `Weather for ${f.weather.year}` },
     f.weather.months.map((m) => {
@@ -909,91 +1164,13 @@ async function renderReport() {
       );
     }),
   );
-  const legend = h(
+}
+
+function weatherLegend() {
+  return h(
     "p",
     { class: "weather-legend", "aria-hidden": "true" },
-    "☂ storm from that day · ~ false alarm only · ☀ clear · – not in the window",
-  );
-  const pullLink = (url, n) => h("a", { href: url }, n ? `pull request #${n}` : pullText(url));
-  const fixed = f.merged.length
-    ? plainTable(
-        ["Target", "Break instant", "Link"],
-        f.merged.map((m) => [
-          targetText(m),
-          h("span", { class: "nowrap" }, m.breakUtc),
-          m.pullRequest ? pullLink(m.pullRequest, m.pullNumber) : bombLink(m.bombId),
-        ]),
-      )
-    : h("p", {}, "Nothing was merged tonight.");
-  const needs = f.needsYou.length
-    ? h(
-        "ul",
-        { class: "needs-list" },
-        f.needsYou.map((n) =>
-          h(
-            "li",
-            { class: "needs-item" },
-            h(
-              "p",
-              { class: "needs-head" },
-              h("strong", {}, bombLink(n.bombId)),
-              ` · ${targetText(n)} · `,
-              h("span", { class: "nowrap" }, n.breakUtc),
-            ),
-            h("p", {}, linked(n.nextStep)),
-            n.pullRequest ? h("p", {}, pullLink(n.pullRequest, n.pullNumber)) : null,
-          ),
-        ),
-      )
-    : h("p", {}, "Nothing needs you.");
-  const working = f.inProgress?.length
-    ? [
-        h("p", {}, "Still being worked on by the crew, nothing to do yet:"),
-        h(
-          "ul",
-          { class: "needs-list" },
-          f.inProgress.map((b) =>
-            h(
-              "li",
-              { class: "needs-item" },
-              h("strong", {}, bombLink(b.bombId)),
-              ` · ${targetText(b)} · `,
-              h("span", { class: "nowrap" }, b.breakUtc),
-            ),
-          ),
-        ),
-      ]
-    : [];
-  const corrections = f.corrections.length
-    ? h(
-        "ul",
-        { class: "corrections" },
-        f.corrections.map((c) => h("li", {}, c)),
-      )
-    : h("p", {}, "Nothing to correct.");
-  show(
-    h(
-      "article",
-      { class: "paper" },
-      h(
-        "header",
-        { class: "paper-head" },
-        h("p", { class: "paper-title" }, "The Postdate"),
-        h("p", { class: "paper-date" }, r.masthead),
-        h("p", { class: "paper-delivered" }, `Delivered ${deliveredText(r.deliveredAt)} · shift ${r.shiftId}`),
-      ),
-      h("h1", {}, r.headline),
-      h("p", { class: "lead" }, linked(r.lead)),
-      section("The weather", h("p", {}, r.weatherLine), weather, legend),
-      h(
-        "div",
-        { class: "columns" },
-        section("Fixed overnight", fixed),
-        section("Needs you", needs, ...working),
-        section("Corrections", corrections),
-        section("The numbers", h("p", { class: "numbers" }, numbersText(f)), h("p", { class: "byline" }, r.writerNote)),
-      ),
-    ),
+    "☂ tests fail from that day · ~ a false alarm only · ☀ clear · – not checked",
   );
 }
 
@@ -1036,8 +1213,18 @@ async function renderBomb(route) {
     b.pullRequest ? h("li", {}, h("a", { href: b.pullRequest }, "Pull request")) : null,
     b.sonarIssue ? h("li", {}, h("a", { href: b.sonarIssue }, "SonarQube issue")) : null,
   ].filter(Boolean);
+  const stillThere = b.status === "merged" && b.bugStillInProduct;
   show(
-    h("p", { class: "state-line" }, `Bomb ${b.id} · ${b.target} · ${b.status.replace("_", " ")}`),
+    stillThere
+      ? h(
+          "p",
+          { class: "notice alert" },
+          "Merged, but the bug is still there: the fix only changed the test. The bug is still in ",
+          b.file ? h("code", {}, b.file) : "the product code",
+          ", and a person must fix it.",
+        )
+      : null,
+    h("p", { class: "state-line" }, `Date bug ${b.id} in ${b.target}. ${statusSentence(b)}`),
     h("h1", { class: "cause" }, cause),
     h(
       "div",
@@ -1057,7 +1244,11 @@ async function renderBomb(route) {
       b.failingTests.map((t) => h("li", {}, h("strong", {}, t.id), t.message ? ` — ${t.message}` : "")),
     ),
     h("h2", {}, "Bisects"),
-    h("p", {}, b.bisects.map((x) => `Search ${x.number}: ${x.breakUtc ?? "not run"}`).join(" · ")),
+    h(
+      "p",
+      {},
+      b.bisects.map((x) => `Search ${x.number}: ${x.breakUtc ? instantLabel(x.breakUtc) : "not run"}`).join(" · "),
+    ),
     h("h2", {}, "The fix"),
     diff,
     h("h2", {}, b.gates.try ? `Gates of try ${b.gates.try}` : "Gates"),
@@ -1065,14 +1256,27 @@ async function renderBomb(route) {
       "ul",
       { class: "gates" },
       b.gates.stamps.map((g) =>
-        h("li", { class: g.result.split(" ")[0] }, `${g.id} ${g.result}`, h("small", {}, g.detail)),
+        h(
+          "li",
+          { class: g.result.split(" ")[0] },
+          h("span", { class: "g-stamp" }, `${g.id} ${g.result}`),
+          // A recording made before the gates had names shows the stamp alone.
+          g.name ? h("span", { class: "g-name" }, g.name) : null,
+          h("small", {}, g.detail),
+        ),
       ),
     ),
     h("h2", {}, "Tries"),
     b.tries.length
       ? plainTable(
           ["Try", "Outcome", "Reason", "Lines", "Finished"],
-          b.tries.map((t) => [t.number, t.outcome, t.reason ?? "–", t.linesChanged ?? "–", t.finishedAt ?? "running"]),
+          b.tries.map((t) => [
+            t.number,
+            t.outcome,
+            t.reason ?? "–",
+            t.linesChanged ?? "–",
+            t.finishedAt ? instantLabel(t.finishedAt) : "running",
+          ]),
         )
       : h("p", {}, "No try yet."),
     h("h2", {}, "Links"),

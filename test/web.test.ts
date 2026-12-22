@@ -173,7 +173,7 @@ describe("lines and numbers", () => {
 });
 
 describe("the paper", () => {
-  it("writes the numbers line like the Markdown report", () => {
+  it("writes the numbers table, one fact per row, in plain labels", () => {
     const facts = {
       probes: 11,
       days: { decided: 9, total: 750 },
@@ -182,18 +182,44 @@ describe("the paper", () => {
       restarts: 1,
       repeated: 0,
     };
-    expect(web.numbersText(facts)).toBe(
-      "9 of 750 days decided · 11 probes finished · 2 bombs · 1 try · 1 restart · 0 repeated probes",
-    );
+    expect(web.numbersRows(facts)).toEqual([
+      ["Days checked", "9 of 750"],
+      ["Test runs", "11"],
+      ["Stopped half-way and run again", "–"],
+      ["Run twice", "0"],
+      ["Fixes tried", "1"],
+      ["Restarts", "1"],
+    ]);
     const resumed = {
       ...facts,
       probes: 32,
-      probeSplit: { sweepAndPinning: 20, timeGate: 12, interrupted: 2 },
+      probeSplit: { sweepAndPinning: 32, timeGate: 0, interrupted: 2 },
       days: { decided: 375, total: 375, kept: 343, runTonight: 32, falseAlarm: 1 },
     };
-    expect(web.numbersText(resumed)).toBe(
-      "375 of 375 days decided (32 run tonight, 343 kept from earlier) · 32 probes finished (20 sweep and pinning, 12 time gate), 2 interrupted · 1 false-alarm day · 2 bombs · 1 try · 1 restart · 0 repeated probes",
-    );
+    expect(web.numbersRows(resumed).slice(0, 3)).toEqual([
+      ["Days checked", "375 of 375 (32 tonight, 343 kept from an earlier night)"],
+      ["Test runs", "32"],
+      ["Stopped half-way and run again", "2"],
+    ]);
+  });
+
+  it("sums the strip from the facts, a saved report without the newer facts counting them as 0", () => {
+    const old = { bombs: { merged: 1, needs_human: 1, suspected: 3, dismissed: 2 }, merged: [{}], needsYou: [{}] };
+    expect(web.summaryNumbers(old)).toEqual({ found: 2, fixed: 1, mergedNotFixed: 0, waiting: 1, working: 0 });
+    expect(web.summaryItems(old)).toEqual([
+      { kind: "found", label: "date bugs found", value: 2 },
+      { kind: "fixed", label: "fixed", value: 1 },
+      { kind: "waiting", label: "waiting for you", value: 1 },
+    ]);
+    expect(web.summaryNumbers({})).toEqual({ found: 0, fixed: 0, mergedNotFixed: 0, waiting: 0, working: 0 });
+  });
+
+  it("explains every mark of the Year Map in the legend, the ? and a stamped red square too", () => {
+    const legend = web.LEGEND.join("\n");
+    for (const mark of ["not tested", "Dashed", "Blue tick", "Red cross", "FIXED", "~", "?:"]) {
+      expect(legend).toContain(mark);
+    }
+    expect(legend).toContain("Red cross with a blue FIXED stamp: the day failed, and a fix for it was merged");
   });
 
   it("marks each month of the weather", () => {
@@ -271,6 +297,18 @@ describe("the bomb page", () => {
     expect(kinds).toEqual(["ctx", "ctx", "ctx", "del", "add", "ctx"]);
     expect(web.diffLines(null)).toEqual([{ kind: "ctx", line: "" }]);
     expect(web.instantLabel("2027-03-14T09:29:59Z")).toBe("09:29:59 UTC, 14 March 2027");
+  });
+
+  it("reads the status as a sentence, and never calls a merge with the bug still there fixed", () => {
+    expect(web.statusSentence({ status: "merged" })).toBe("Fixed: the fix was merged.");
+    expect(web.statusSentence({ status: "merged", bugStillInProduct: true })).toContain("Merged, but not fixed");
+    expect(web.statusSentence({ status: "needs_human" })).toBe(
+      "Waiting for a person: the crew will not finish this by itself.",
+    );
+    for (const status of ["suspected", "confirmed", "diagnosed", "fixing", "gated", "parked", "dismissed"]) {
+      expect(web.statusSentence({ status })).toMatch(/^[A-Z].*\.$/);
+    }
+    expect(web.statusSentence({ status: "new_state" })).toBe("Status: new state.");
   });
 });
 

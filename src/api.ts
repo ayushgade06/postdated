@@ -14,6 +14,7 @@ import {
   type Ledger,
   MAX_HEARTBEAT_GAP_MS,
   type ShiftRow,
+  testOnlyFixOfProductBug,
 } from "./ledger.js";
 import { readTraceFile, summarizeTrace, type TraceStep } from "./tracing.js";
 
@@ -205,6 +206,18 @@ export function falseMerge(ledger: Ledger, bombId: string): FalseMerge | undefin
 export function shownBomb(ledger: Ledger, bomb: BombRow): BombRow {
   const f = bomb.status === "merged" ? falseMerge(ledger, bomb.id) : undefined;
   return f ? { ...bomb, status: "needs_human", dismiss_reason: f.reason } : bomb;
+}
+
+/**
+ * A true merge whose merged try changes only tests while the Detective put the bug in product code (the rule
+ * `testOnlyFixOfProductBug`): merged, but not fixed. Every page, report and export says so instead of "fixed".
+ */
+export function bugStillInProduct(ledger: Ledger, bombId: string): boolean {
+  const bomb = ledger.getBomb(bombId);
+  if (bomb?.status !== "merged" || falseMerge(ledger, bombId)) return false;
+  const pull = ledger.pullOfBomb(bombId);
+  const mergedTry = pull ? ledger.attemptsOf(bombId).find((a) => a.id === pull.attempt_id) : undefined;
+  return testOnlyFixOfProductBug(bomb, mergedTry);
 }
 
 /**
@@ -541,6 +554,7 @@ export function bombSummary(ledger: Ledger, b: BombRow) {
     pullRequest: pull?.url ?? null,
     // A false merge was not merged by this bomb's fix: no stamp lands for it.
     mergedAt: falseMerge(ledger, b.id) ? null : (pull?.merged_at ?? null),
+    bugStillInProduct: bugStillInProduct(ledger, b.id),
     sonarIssue: sonarIssueUrl(ledger.getTarget(b.target_id)?.sonar_key, b.sonar_issue),
   };
 }
@@ -553,13 +567,43 @@ export function bombsOf(ctx: ApiContext, id: string) {
 export const GATE_IDS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] as const;
 export const DIFF_CAP_BYTES = 100 * 1024;
 
-/** G1 to G7 of one try, each PASSED, FAILED or NOT RUN; a check with no row was not reached. */
+/** The gates in plain words: the one place the report, report.md and the bomb page take them from. */
+export const GATE_WORDS: Readonly<Record<(typeof GATE_IDS)[number], string>> = {
+  G1: "the whole suite passes today",
+  G2: "passes one second before and after the break",
+  G3: "no new failure on risky days",
+  G4: "still passes 100 years ahead",
+  G5: "the fix obeys the rules for diffs",
+  G6: "not built yet",
+  G7: "SonarQube's quality gate",
+};
+
+/** SonarQube quality gate condition keys in plain words. */
+export const CONDITION_WORDS: Readonly<Record<string, string>> = {
+  new_coverage: "test coverage of the new code",
+  new_reliability_rating: "reliability of the new code",
+};
+
+/** A gate's short name in words; an unknown id as it is. */
+export function gateName(id: string): string {
+  return Object.hasOwn(GATE_WORDS, id) ? GATE_WORDS[id as keyof typeof GATE_WORDS] : id;
+}
+
+/** A text with each known SonarQube condition key in words; an unknown key is left as it is. */
+export function withConditionWords(text: string): string {
+  return text.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (key) =>
+    Object.hasOwn(CONDITION_WORDS, key) ? (CONDITION_WORDS[key] as string) : key,
+  );
+}
+
+/** G1 to G7 of one try, each PASSED, FAILED or NOT RUN with its name in words; a check with no row was not reached. */
 export function gateStamps(rows: readonly GateRow[]) {
   return GATE_IDS.map((id) => {
+    const name = GATE_WORDS[id];
     const row = rows.find((r) => r.check_id === id);
-    if (!row) return { id, result: "NOT RUN", detail: "not reached" };
+    if (!row) return { id, name, result: "NOT RUN", detail: "not reached" };
     const result = row.result === "pass" ? "PASSED" : row.result === "fail" ? "FAILED" : "NOT RUN";
-    return { id, result, detail: row.detail ?? "" };
+    return { id, name, result, detail: withConditionWords(row.detail ?? "") };
   });
 }
 

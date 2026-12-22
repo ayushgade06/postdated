@@ -87,12 +87,33 @@ describe("export", () => {
     const bombs = JSON.parse(read("bombs.json"));
     expect(bombs.find((b: { id: string }) => b.id === f.ids.merged).status).toBe("needs_human");
     const md = read("report.md");
-    expect(md).toContain("Nothing was merged tonight.");
+    expect(md).toContain("Nothing was fixed tonight.");
     expect(md).toContain(
-      `The crew's log line at 06:00:00 UTC on 28 December 2026 that ${f.ids.merged} was merged is wrong`,
+      "The crew's log line at 06:00:00 UTC on 28 December 2026 that the bug in gym (planted sample) that breaks on 14 March 2027 was merged is wrong",
     );
     const shift = JSON.parse(readFileSync(join(out, "data", "shifts", `${SHIFT}.json`), "utf8"));
     expect(shift.bombs.merged).toBeUndefined();
+  });
+
+  it("records a merge whose bug is still in the product as merged, not fixed, in the report and the bombs", () => {
+    const f = fixtureLedger();
+    fixtures.push(f);
+    f.ledger.updateBomb(f.ids.merged, { in_test: 0 }, "2026-12-28T07:00:00.000Z");
+    const out = join(f.dir, "site");
+    exportSite({ ledger: f.ledger, config: fixtureConfig(), dataDir: f.dataDir, out, now: () => 0 });
+    const read = (rel: string) => readFileSync(join(out, "data", "shifts", SHIFT, rel), "utf8");
+    expect(JSON.parse(read("bombs.json")).find((b: { id: string }) => b.id === f.ids.merged)).toMatchObject({
+      status: "merged",
+      bugStillInProduct: true,
+    });
+    const report = JSON.parse(read("report.json"));
+    expect(report.facts.merged).toEqual([]);
+    expect(report.facts.mergedNotFixed).toHaveLength(1);
+    const md = read("report.md");
+    expect(md).toContain("Nothing was fixed tonight.");
+    expect(md).toContain("### Merged, but the bug is still there");
+    const bomb = JSON.parse(readFileSync(join(out, "data", "bombs", `${f.ids.merged}.json`), "utf8"));
+    expect(bomb.bugStillInProduct).toBe(true);
   });
 
   it("names the files the page asks for and rewrites the base for depth", () => {
