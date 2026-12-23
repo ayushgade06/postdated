@@ -2,6 +2,8 @@
 
 **An overnight agent crew that runs your test suite on every day of next year, finds the exact second it breaks, and fixes it before that day comes.**
 
+**[Watch the demo](https://youtu.be/IP2YuTh6RcE)** (2:36).
+
 **[See the recorded night in your browser](https://ayushgade06.github.io/postdated/)**: the Year Map, the morning report, the proof page and every bomb. It is a recording of 22 December 2026, not a live run.
 
 ![The Year Map at the end of the official night: 2,220 days decided, 10 bombs confirmed, 6 merged, 4 left for a person](docs/yearmap.png)
@@ -55,7 +57,7 @@ The plug test was done by a script that Claude Code started at our request: it c
 | Omega (25)                                 | Work queues in [`src/queue.ts`](src/queue.ts), daily schedule in [`src/nightly.ts`](src/nightly.ts), model agents in [`src/agents.ts`](src/agents.ts), the supervisor that runs Tirion in [`src/fixer.ts`](src/fixer.ts). Every agent step of the night: [`trace.json`](runs/s-20261222-065212/trace.json)                                                                            |
 | Both together (20)                         | [project-room #1](https://github.com/ayushgade06/pd-project-room-2/pull/1): Omega's crew pinned the second and filed it in SonarQube, Tirion wrote the fix, the gate turned down try 1, Tirion tried again, the gate passed and the crew merged. The gate objected to the time-bomb issue the crew had filed itself, so this shows the loop working, not SonarQube catching a bad fix |
 | Would a real team leave this running? (20) | [`night-shift.log`](runs/s-20261222-065212/night-shift.log): 6.28 hours untouched, a hard stop, 0 repeated, every day decided. Product code was never merged without a person, and the section above says what failed                                                                                                                                                                 |
-| Demo video (10)                            | Link added with the submission                                                                                                                                                                                                                                                                                                                                                        |
+| Demo video (10)                            | [2:36 on YouTube](https://youtu.be/IP2YuTh6RcE)                                                                                                                                                                                                                                                                                                                                       |
 
 ## Where to find everything
 
